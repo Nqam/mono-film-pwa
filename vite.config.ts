@@ -5,7 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const BUILD_TIME = new Date().toISOString();
 const BUILD_ID = BUILD_TIME.replace(/[-:TZ.]/g, '').slice(0, 14);
 
@@ -50,7 +50,6 @@ export default defineConfig({
         'apple-touch-icon.png',
         'pwa-192x192.png',
         'pwa-512x512.png',
-        'version.json',
       ],
       manifest: {
         name: 'MONO — Film & Preset Studio',
@@ -79,6 +78,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: ['**/version.json'],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
         runtimeCaching: [

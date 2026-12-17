@@ -173,7 +173,7 @@ export function StudioView() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,.heic,.heif,.hif,.avif,.webp"
         multiple
         className="hidden"
         onChange={(e) => {

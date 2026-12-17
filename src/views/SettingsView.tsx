@@ -1,9 +1,14 @@
-import { useRef, useState } from 'react';
-import { Download, ExternalLink, Github, RefreshCw, Smartphone, Upload } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Download, ExternalLink, FolderOpen, Github, RefreshCw, Smartphone, Upload } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { MonoSlider } from '../components/MonoSlider';
 import { checkAndApplyPwaUpdate } from '../utils/pwaUpdater';
 import { webglRenderer } from '../engine/webglRenderer';
-import { triggerDownloadBlob } from '../utils/exportHelper';
+import {
+  supportsAvifExport,
+  supportsDirectoryPicker,
+  triggerDownloadBlob,
+} from '../utils/exportHelper';
 
 export function SettingsView({
   hasPendingUpdate,
@@ -15,9 +20,20 @@ export function SettingsView({
   const settings = useAppStore((s) => s.settings);
   const customPresets = useAppStore((s) => s.customPresets);
   const favoriteIds = useAppStore((s) => s.favoriteIds);
+  const photos = useAppStore((s) => s.photos);
+  const activePhotoId = useAppStore((s) => s.activePhotoId);
+  const saveDirectoryHandle = useAppStore((s) => s.saveDirectoryHandle);
+  const setSaveDirectoryHandle = useAppStore((s) => s.setSaveDirectoryHandle);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const exportUserLibraryJson = useAppStore((s) => s.exportUserLibraryJson);
   const importUserLibraryJson = useAppStore((s) => s.importUserLibraryJson);
+
+  const [avifSupported, setAvifSupported] = useState(true);
+  useEffect(() => {
+    void supportsAvifExport().then(setAvifSupported);
+  }, []);
+
+  const activePhoto = photos.find((p) => p.id === activePhotoId) ?? photos[0] ?? null;
 
   const [checking, setChecking] = useState(false);
   const [updateMsg, setUpdateMsg] = useState(
@@ -251,6 +267,32 @@ export function SettingsView({
           </div>
 
           <div className="flex items-center justify-between gap-2">
+            <span>Разрешение экспорта</span>
+            <div className="flex gap-1">
+              {(
+                [
+                  { id: 'original', label: 'Ориг. (50Мп)' },
+                  { id: '4k', label: '4K' },
+                  { id: '2k', label: '2K' },
+                ] as const
+              ).map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => updateSettings({ exportMaxResolution: r.id })}
+                  className={`px-2 py-1 rounded-md text-[10px] border ${
+                    settings.exportMaxResolution === r.id
+                      ? 'mono-inv font-semibold border-transparent'
+                      : 'mono-border mono-muted'
+                  }`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
             <span>Формат сохранения</span>
             <div className="flex gap-1">
               {(
@@ -258,13 +300,14 @@ export function SettingsView({
                   { id: 'image/jpeg', label: 'JPEG' },
                   { id: 'image/webp', label: 'WebP' },
                   { id: 'image/png', label: 'PNG' },
+                  { id: 'image/avif', label: 'AVIF' },
                 ] as const
               ).map((fmt) => (
                 <button
                   key={fmt.id}
                   type="button"
                   onClick={() => updateSettings({ exportFormat: fmt.id })}
-                  className={`px-2 py-1 rounded-md text-[11px] border font-mono ${
+                  className={`px-2 py-1 rounded-md text-[10px] border font-mono ${
                     settings.exportFormat === fmt.id
                       ? 'mono-inv font-semibold border-transparent'
                       : 'mono-border mono-muted'
@@ -276,9 +319,107 @@ export function SettingsView({
             </div>
           </div>
 
+          {settings.exportFormat === 'image/avif' && !avifSupported && (
+            <p className="text-[10px] text-amber-400">
+              Браузер не поддерживает кодирование AVIF — при сохранении будет использован WebP.
+            </p>
+          )}
+
+          {settings.exportFormat !== 'image/png' && (
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-[11px]">
+                <span>Качество ({settings.exportFormat === 'image/jpeg' ? 'JPEG' : settings.exportFormat === 'image/webp' ? 'WebP' : 'AVIF'})</span>
+                <span className="font-mono mono-muted">{Math.round(settings.exportQuality * 100)}%</span>
+              </div>
+              <MonoSlider
+                min={75}
+                max={100}
+                value={Math.round(settings.exportQuality * 100)}
+                defaultValue={95}
+                onChange={(v) => updateSettings({ exportQuality: v / 100 })}
+                onReset={() => updateSettings({ exportQuality: 0.95 })}
+                ariaLabel="Качество сохранения"
+              />
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
+            <span>Сохранение</span>
+            <div className="flex gap-1">
+              {(
+                [
+                  { id: 'auto', label: 'Авто' },
+                  { id: 'download', label: 'В Галерею' },
+                  { id: 'share', label: 'Поделиться' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => updateSettings({ exportSaveMode: m.id })}
+                  className={`px-2 py-1 rounded-md text-[10px] border ${
+                    settings.exportSaveMode === m.id
+                      ? 'mono-inv font-semibold border-transparent'
+                      : 'mono-border mono-muted'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {supportsDirectoryPicker() && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate">
+                {saveDirectoryHandle ? `Папка: ${saveDirectoryHandle.name}` : 'Папка сохранения'}
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {saveDirectoryHandle && (
+                  <button
+                    type="button"
+                    onClick={() => setSaveDirectoryHandle(null)}
+                    className="text-[10px] mono-muted underline"
+                  >
+                    Сброс
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const picker = (
+                        window as unknown as {
+                          showDirectoryPicker: (opts?: { mode?: string }) => Promise<FileSystemDirectoryHandle>;
+                        }
+                      ).showDirectoryPicker;
+                      const dir = await picker({ mode: 'readwrite' });
+                      setSaveDirectoryHandle(dir);
+                    } catch {
+                      // Cancelled by user
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-md border mono-border text-[10px] flex items-center gap-1"
+                >
+                  <FolderOpen className="w-3 h-3" />
+                  Выбрать папку
+                </button>
+              </div>
+            </div>
+          )}
+
+          <p className="text-[10px] mono-muted leading-relaxed">
+            На Android фото сохраняются напрямую в Галерею (альбом «Загрузки»). На iPhone — через меню «Поделиться» → «Сохранить изображение».
+          </p>
+
           <div className="pt-1 border-t mono-border text-[10px] mono-muted flex justify-between">
             <span>Движок: {diag.webgl2 ? 'WebGL2 GPU' : 'Canvas2D'}</span>
-            <span>Макс. текстура: {diag.maxTextureSize}px</span>
+            <span>
+              {activePhoto
+                ? `Фото: ${((activePhoto.width * activePhoto.height) / 1_000_000).toFixed(1)} Мп · `
+                : ''}
+              GPU: {diag.maxTextureSize}px
+            </span>
           </div>
         </section>
 

@@ -539,8 +539,8 @@ class MonoWebGLRenderer {
       this.uniformLocs.clear();
       this.lastCurvesRef = null;
       this.maxTextureSize = Math.min(
-        4096,
-        Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096,
+        16384,
+        Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 8192,
       );
       return true;
     } catch {
@@ -786,10 +786,11 @@ class MonoWebGLRenderer {
     params: FilterParams,
     intensity: number,
     transform: TransformParams,
-    format: 'image/jpeg' | 'image/webp' | 'image/png',
+    format: 'image/jpeg' | 'image/webp' | 'image/png' | 'image/avif',
     quality: number,
     lut?: ImportedLut,
-  ): Promise<Blob> {
+    maxResolution: 'original' | '4k' | '2k' = 'original',
+  ): Promise<{ blob: Blob; width: number; height: number }> {
     let bitmap: ImageBitmap | null = null;
     let imgFallback: HTMLImageElement | null = null;
     let objectUrl: string | null = null;
@@ -817,49 +818,85 @@ class MonoWebGLRenderer {
         texSource = imgFallback;
       }
 
-      const maxEdge = Math.min(this.maxTextureSize, 4096);
-      const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
-      const w = Math.max(1, Math.round(srcW * scale));
-      const h = Math.max(1, Math.round(srcH * scale));
+      const targetMaxEdge =
+        maxResolution === '2k'
+          ? 2048
+          : maxResolution === '4k'
+            ? 4096
+            : Math.min(this.maxTextureSize, 10000);
 
-      const gradedCanvas = document.createElement('canvas');
-      gradedCanvas.width = w;
-      gradedCanvas.height = h;
+      const encodeAtEdge = async (edgeLimit: number) => {
+        const scale = Math.min(1, edgeLimit / Math.max(srcW, srcH));
+        const w = Math.max(1, Math.round(srcW * scale));
+        const h = Math.max(1, Math.round(srcH * scale));
 
-      if (this.ensureInit() && this.gl && this.canvas) {
-        const gl = this.gl;
-        tempTex = gl.createTexture();
-        if (tempTex) {
-          gl.bindTexture(gl.TEXTURE_2D, tempTex);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texSource);
-          this.drawWithTexture(tempTex, w, h, params, intensity, lut);
-          const gCtx = gradedCanvas.getContext('2d')!;
-          gCtx.drawImage(this.canvas, 0, 0, w, h);
+        const gradedCanvas = document.createElement('canvas');
+        gradedCanvas.width = w;
+        gradedCanvas.height = h;
+
+        if (this.ensureInit() && this.gl && this.canvas) {
+          const gl = this.gl;
+          if (tempTex) {
+            gl.deleteTexture(tempTex);
+            tempTex = null;
+          }
+          tempTex = gl.createTexture();
+          if (tempTex) {
+            gl.bindTexture(gl.TEXTURE_2D, tempTex);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texSource);
+            this.drawWithTexture(tempTex, w, h, params, intensity, lut);
+            const gCtx = gradedCanvas.getContext('2d')!;
+            gCtx.drawImage(this.canvas, 0, 0, w, h);
+          }
+        } else {
+          gradedCanvas.getContext('2d')!.drawImage(texSource, 0, 0, w, h);
         }
-      } else {
-        gradedCanvas.getContext('2d')!.drawImage(texSource, 0, 0, w, h);
+
+        const finalCanvas = compositeTransformAndText(gradedCanvas, transform);
+        const outW = finalCanvas.width;
+        const outH = finalCanvas.height;
+
+        const tryToBlob = (mime: string) =>
+          new Promise<Blob | null>((resolve) => {
+            try {
+              finalCanvas.toBlob((b) => resolve(b), mime, quality);
+            } catch {
+              resolve(null);
+            }
+          });
+
+        let outBlob = await tryToBlob(format);
+        // If browser cannot encode AVIF natively, fall back cleanly to WebP
+        if (format === 'image/avif' && (!outBlob || outBlob.type !== 'image/avif')) {
+          outBlob = await tryToBlob('image/webp');
+        }
+        if (!outBlob) {
+          outBlob = await tryToBlob('image/jpeg');
+        }
+
+        // Release intermediate canvases immediately
+        gradedCanvas.width = 1;
+        gradedCanvas.height = 1;
+        finalCanvas.width = 1;
+        finalCanvas.height = 1;
+
+        if (!outBlob) throw new Error('Ошибка кодирования изображения');
+        return { blob: outBlob, width: outW, height: outH };
+      };
+
+      try {
+        return await encodeAtEdge(targetMaxEdge);
+      } catch (err) {
+        // Memory-safe fallback for constrained mobile RAM on >25MP photos
+        if (targetMaxEdge > 4096) {
+          return await encodeAtEdge(4096);
+        }
+        throw err;
       }
-
-      const finalCanvas = compositeTransformAndText(gradedCanvas, transform);
-      const outBlob = await new Promise<Blob>((resolve, reject) => {
-        finalCanvas.toBlob(
-          (b) => (b ? resolve(b) : reject(new Error('Ошибка кодирования изображения'))),
-          format,
-          quality,
-        );
-      });
-
-      // Release intermediate canvases immediately
-      gradedCanvas.width = 1;
-      gradedCanvas.height = 1;
-      finalCanvas.width = 1;
-      finalCanvas.height = 1;
-
-      return outBlob;
     } finally {
       if (tempTex && this.gl) {
         this.gl.deleteTexture(tempTex);

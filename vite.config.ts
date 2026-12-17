@@ -5,7 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.5.0';
 const BUILD_TIME = new Date().toISOString();
 const BUILD_ID = BUILD_TIME.replace(/[-:TZ.]/g, '').slice(0, 14);
 
@@ -78,13 +78,24 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        globIgnores: ['**/version.json'],
+        globIgnores: ['**/version.json', '**/heic*', '**/*.wasm'],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
             urlPattern: /version\.json$/,
             handler: 'NetworkOnly',
+          },
+          {
+            urlPattern: /(heic|libheif|\.wasm)/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'mono-heif-decoder',
+              expiration: {
+                maxEntries: 8,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+            },
           },
         ],
       },

@@ -186,8 +186,10 @@ export interface AppSettings {
   filterGridCols: 2 | 3 | 4;
   batchGridCols: 2 | 3 | 4;
   previewQuality: 'eco' | 'balanced' | 'max';
-  exportFormat: 'image/jpeg' | 'image/webp' | 'image/png';
-  exportQuality: number; // 0.6..1.0
+  exportFormat: 'image/jpeg' | 'image/webp' | 'image/png' | 'image/avif';
+  exportQuality: number; // 0.75..1.0
+  exportMaxResolution: 'original' | '4k' | '2k';
+  exportSaveMode: 'auto' | 'download' | 'share';
   filterPreviewRatio: number; // 18..68 (%)
   labPreviewRatio: number; // 18..68 (%)
 }
@@ -288,7 +290,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   batchGridCols: 2,
   previewQuality: 'balanced',
   exportFormat: 'image/jpeg',
-  exportQuality: 0.94,
+  exportQuality: 0.95,
+  exportMaxResolution: 'original',
+  exportSaveMode: 'auto',
   filterPreviewRatio: 38,
   labPreviewRatio: 36,
 };

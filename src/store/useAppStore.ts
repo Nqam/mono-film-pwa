@@ -56,8 +56,10 @@ interface AppState {
   favoriteIds: string[];
   importedLuts: ImportedLut[];
   settings: AppSettings;
+  saveDirectoryHandle: FileSystemDirectoryHandle | null;
 
   // Actions
+  setSaveDirectoryHandle: (handle: FileSystemDirectoryHandle | null) => void;
   hydrate: () => Promise<void>;
   setActiveTab: (tab: AppTab) => void;
   importFiles: (files: FileList | File[]) => Promise<void>;
@@ -175,6 +177,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   favoriteIds: ['a6', 'm5', 'kp4', '800t', 'b5', 'tx4'],
   importedLuts: [],
   settings: DEFAULT_SETTINGS,
+  saveDirectoryHandle: null,
+
+  setSaveDirectoryHandle: (handle) => set({ saveDirectoryHandle: handle }),
 
   hydrate: async () => {
     try {
@@ -246,7 +251,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   importFiles: async (fileList) => {
-    const files = Array.from(fileList).filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|avif)$/i.test(f.name));
+    const files = Array.from(fileList).filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|hif|avif|bmp)$/i.test(f.name));
     if (files.length === 0) return;
 
     set({ isImporting: true });

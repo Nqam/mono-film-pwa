@@ -42,6 +42,7 @@ export function FilterGridView() {
   const favoriteIds = useAppStore((s) => s.favoriteIds);
   const importedLuts = useAppStore((s) => s.importedLuts);
   const settings = useAppStore((s) => s.settings);
+  const saveDirectoryHandle = useAppStore((s) => s.saveDirectoryHandle);
 
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const applyPresetToPhoto = useAppStore((s) => s.applyPresetToPhoto);
@@ -61,6 +62,7 @@ export function FilterGridView() {
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [previewRatio, setPreviewRatio] = useState(settings.filterPreviewRatio ?? 38);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const viewRef = useRef<HTMLDivElement | null>(null);
 
@@ -130,14 +132,18 @@ export function FilterGridView() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      const file = await renderPhotoToFile(
+      const { file, width, height } = await renderPhotoToFile(
         activePhoto,
         customPresets,
         importedLuts,
         settings.exportFormat,
         settings.exportQuality,
+        settings.exportMaxResolution,
       );
-      await saveSinglePhoto(file);
+      const res = await saveSinglePhoto(file, settings.exportSaveMode, saveDirectoryHandle);
+      const mp = ((width * height) / 1_000_000).toFixed(1);
+      setSaveToast(`${res.label} · ${mp} Мп`);
+      setTimeout(() => setSaveToast(null), 2600);
     } finally {
       setSaving(false);
     }
@@ -485,6 +491,11 @@ export function FilterGridView() {
         lut={activeLut}
         label={`${currentPreset.code} · ${currentPreset.name} · ${activePhoto.intensity}%`}
       />
+      {saveToast && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-black/85 text-white text-[11px] border border-white/15 shadow-lg whitespace-nowrap pointer-events-none">
+          {saveToast}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, Check, Download, Plus } from 'lucide-react';
+import { Archive, Check, Download, Plus, Share2 } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { MonoSlider } from '../components/MonoSlider';
 import { webglRenderer } from '../engine/webglRenderer';
-import { renderPhotoToFile, saveBatchFiles } from '../utils/exportHelper';
+import { renderPhotoToFile, saveBatchFiles, shareFilesExplicit } from '../utils/exportHelper';
 import type { PhotoItem } from '../types/filter';
 
 function BatchThumb({
@@ -66,6 +66,7 @@ export function BatchView() {
   const favoriteIds = useAppStore((s) => s.favoriteIds);
   const importedLuts = useAppStore((s) => s.importedLuts);
   const settings = useAppStore((s) => s.settings);
+  const saveDirectoryHandle = useAppStore((s) => s.saveDirectoryHandle);
 
   const importFiles = useAppStore((s) => s.importFiles);
   const applyPresetToBatch = useAppStore((s) => s.applyPresetToBatch);
@@ -103,6 +104,7 @@ export function BatchView() {
   const [batchPresetId, setBatchPresetId] = useState<string>('a6');
   const [intensity, setIntensity] = useState(100);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [batchToast, setBatchToast] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const allPresets = [...customPresets, ...BUILTIN_PRESETS];
@@ -117,7 +119,7 @@ export function BatchView() {
     applyPresetToBatch(effectiveSelected, presetId, nextIntensity);
   };
 
-  const handleBatchExport = async (mode: 'auto' | 'zip') => {
+  const handleBatchExport = async (mode: 'auto' | 'zip' | 'share') => {
     const targets = photos.filter((p) => effectiveSelected.includes(p.id));
     if (targets.length === 0) return;
 
@@ -125,19 +127,27 @@ export function BatchView() {
     try {
       const files: File[] = [];
       for (let i = 0; i < targets.length; i++) {
-        const f = await renderPhotoToFile(
+        const { file } = await renderPhotoToFile(
           targets[i],
           customPresets,
           importedLuts,
           settings.exportFormat,
           settings.exportQuality,
+          settings.exportMaxResolution,
         );
-        files.push(f);
+        files.push(file);
         setProgress({ done: i + 1, total: targets.length });
-        // Yield a frame so iOS Safari stays responsive & avoids thermal spikes
+        // Yield a frame so iOS/Android stays responsive & avoids thermal spikes
         await new Promise((r) => setTimeout(r, 15));
       }
-      await saveBatchFiles(files, mode);
+      if (mode === 'share') {
+        const ok = await shareFilesExplicit(files);
+        setBatchToast(ok ? `Отправлено ${files.length} фото` : 'Системное меню Поделиться недоступно');
+      } else {
+        const res = await saveBatchFiles(files, mode, settings.exportSaveMode, saveDirectoryHandle);
+        setBatchToast(res.label);
+      }
+      setTimeout(() => setBatchToast(null), 2800);
     } finally {
       setProgress(null);
     }
@@ -185,7 +195,7 @@ export function BatchView() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,.heic,.heif,.hif,.avif,.webp"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -319,7 +329,7 @@ export function BatchView() {
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-4 gap-2">
               <button
                 type="button"
                 disabled={Boolean(progress) || effectiveSelected.length === 0}
@@ -338,7 +348,20 @@ export function BatchView() {
                 <Archive className="w-3.5 h-3.5" />
                 ZIP
               </button>
+              <button
+                type="button"
+                disabled={Boolean(progress) || effectiveSelected.length === 0}
+                onClick={() => void handleBatchExport('share')}
+                aria-label="Поделиться"
+                title="Поделиться"
+                className="py-2.5 rounded-xl border mono-border text-xs font-medium flex items-center justify-center disabled:opacity-50"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+              </button>
             </div>
+            {batchToast && (
+              <p className="text-[11px] text-emerald-400 text-center font-medium">{batchToast}</p>
+            )}
             <button
               type="button"
               onClick={() => setActiveTab('studio')}

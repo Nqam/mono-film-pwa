@@ -84,17 +84,45 @@ export async function decodeBlobToCanvases(
   return { width, height, thumbSource, previewSource };
 }
 
+function isHeicLikeFile(file: File): boolean {
+  return (
+    /\.(heic|heif|hif)$/i.test(file.name) ||
+    /image\/(heic|heif|heic-sequence|heif-sequence)/i.test(file.type)
+  );
+}
+
 export async function loadPhotoFile(
   file: File,
   previewQuality: AppSettings['previewQuality'],
 ): Promise<PhotoItem> {
   // Detach from iOS/Android file-picker handle so IndexedDB storage remains readable across restarts
   const buf = await file.arrayBuffer();
-  const detachedBlob = new Blob([buf], { type: file.type || 'image/jpeg' });
-  const { width, height, thumbSource, previewSource } = await decodeBlobToCanvases(
-    detachedBlob,
-    previewQuality,
-  );
+  let detachedBlob = new Blob([buf], { type: file.type || 'image/jpeg' });
+  let decoded: {
+    width: number;
+    height: number;
+    thumbSource: HTMLCanvasElement;
+    previewSource: HTMLCanvasElement;
+  };
+
+  try {
+    decoded = await decodeBlobToCanvases(detachedBlob, previewQuality);
+  } catch (err) {
+    if (!isHeicLikeFile(file)) {
+      throw err;
+    }
+    // Lazy-load WASM HEIF/HEIC decoder only when needed, converting to lossless PNG for zero compression loss
+    const { heicTo } = await import('heic-to');
+    const converted = await heicTo({
+      blob: detachedBlob,
+      type: 'image/png',
+      quality: 1,
+    });
+    detachedBlob = converted instanceof Blob ? converted : new Blob([converted], { type: 'image/png' });
+    decoded = await decodeBlobToCanvases(detachedBlob, previewQuality);
+  }
+
+  const { width, height, thumbSource, previewSource } = decoded;
 
   return {
     id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,

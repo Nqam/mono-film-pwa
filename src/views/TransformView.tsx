@@ -67,6 +67,7 @@ export function TransformView() {
   const customPresets = useAppStore((s) => s.customPresets);
   const importedLuts = useAppStore((s) => s.importedLuts);
   const settings = useAppStore((s) => s.settings);
+  const saveDirectoryHandle = useAppStore((s) => s.saveDirectoryHandle);
 
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const updateActiveTransform = useAppStore((s) => s.updateActiveTransform);
@@ -77,6 +78,7 @@ export function TransformView() {
   const [isStraightening, setIsStraightening] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const previewWrapRef = useRef<HTMLDivElement | null>(null);
   const draggingLayerRef = useRef<string | null>(null);
@@ -184,14 +186,18 @@ export function TransformView() {
   const handleExport = async () => {
     setSaving(true);
     try {
-      const file = await renderPhotoToFile(
+      const { file, width, height } = await renderPhotoToFile(
         activePhoto,
         customPresets,
         importedLuts,
         settings.exportFormat,
         settings.exportQuality,
+        settings.exportMaxResolution,
       );
-      await saveSinglePhoto(file);
+      const res = await saveSinglePhoto(file, settings.exportSaveMode, saveDirectoryHandle);
+      const mp = ((width * height) / 1_000_000).toFixed(1);
+      setSaveToast(`${res.label} · ${mp} Мп`);
+      setTimeout(() => setSaveToast(null), 2600);
     } finally {
       setSaving(false);
     }
@@ -895,6 +901,11 @@ export function TransformView() {
         lut={activeLut}
         label="Формат и Текст"
       />
+      {saveToast && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-black/85 text-white text-[11px] border border-white/15 shadow-lg whitespace-nowrap pointer-events-none">
+          {saveToast}
+        </div>
+      )}
     </div>
   );
 }

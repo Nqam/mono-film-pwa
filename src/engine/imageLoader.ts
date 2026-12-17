@@ -1,5 +1,17 @@
-import type { AppSettings, PhotoItem } from '../types/filter';
+import type { AppSettings, FilterParams, PhotoItem, TransformParams } from '../types/filter';
 import { DEFAULT_TRANSFORM } from '../types/filter';
+
+export interface PersistedPhotoMeta {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  presetId: string;
+  intensity: number;
+  customParams: FilterParams | null;
+  transform: TransformParams;
+  createdAt: number;
+}
 
 export function getPreviewMaxEdge(quality: AppSettings['previewQuality']): number {
   if (quality === 'eco') return 900;
@@ -26,10 +38,15 @@ function drawBitmapToCanvas(
   return canvas;
 }
 
-export async function loadPhotoFile(
-  file: File,
+export async function decodeBlobToCanvases(
+  blob: Blob,
   previewQuality: AppSettings['previewQuality'],
-): Promise<PhotoItem> {
+): Promise<{
+  width: number;
+  height: number;
+  thumbSource: HTMLCanvasElement;
+  previewSource: HTMLCanvasElement;
+}> {
   const previewMax = getPreviewMaxEdge(previewQuality);
   let width = 0;
   let height = 0;
@@ -37,7 +54,7 @@ export async function loadPhotoFile(
   let previewSource: HTMLCanvasElement;
 
   if (typeof createImageBitmap === 'function') {
-    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
     try {
       width = bitmap.width;
       height = bitmap.height;
@@ -47,7 +64,7 @@ export async function loadPhotoFile(
       bitmap.close();
     }
   } else {
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(blob);
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
@@ -64,10 +81,25 @@ export async function loadPhotoFile(
     }
   }
 
+  return { width, height, thumbSource, previewSource };
+}
+
+export async function loadPhotoFile(
+  file: File,
+  previewQuality: AppSettings['previewQuality'],
+): Promise<PhotoItem> {
+  // Detach from iOS/Android file-picker handle so IndexedDB storage remains readable across restarts
+  const buf = await file.arrayBuffer();
+  const detachedBlob = new Blob([buf], { type: file.type || 'image/jpeg' });
+  const { width, height, thumbSource, previewSource } = await decodeBlobToCanvases(
+    detachedBlob,
+    previewQuality,
+  );
+
   return {
     id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: file.name || 'photo.jpg',
-    file,
+    file: detachedBlob,
     width,
     height,
     thumbSource,
@@ -82,6 +114,36 @@ export async function loadPhotoFile(
       textLayers: [],
     },
     createdAt: Date.now(),
+  };
+}
+
+export async function restorePhotoFromBlob(
+  blob: Blob,
+  meta: PersistedPhotoMeta,
+  previewQuality: AppSettings['previewQuality'],
+): Promise<PhotoItem> {
+  const { width, height, thumbSource, previewSource } = await decodeBlobToCanvases(
+    blob,
+    previewQuality,
+  );
+  return {
+    id: meta.id,
+    name: meta.name,
+    file: blob,
+    width: meta.width || width,
+    height: meta.height || height,
+    thumbSource,
+    previewSource,
+    presetId: meta.presetId || 'orig',
+    intensity: meta.intensity ?? 100,
+    customParams: meta.customParams ?? null,
+    transform: meta.transform ?? {
+      ...DEFAULT_TRANSFORM,
+      crop: { ...DEFAULT_TRANSFORM.crop },
+      border: { ...DEFAULT_TRANSFORM.border },
+      textLayers: [],
+    },
+    createdAt: meta.createdAt || Date.now(),
   };
 }
 

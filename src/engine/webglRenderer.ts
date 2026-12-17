@@ -591,6 +591,15 @@ class MonoWebGLRenderer {
     }
   }
 
+  public clearAllSourceTextures(): void {
+    if (this.gl) {
+      for (const tex of this.sourceCache.values()) {
+        this.gl.deleteTexture(tex);
+      }
+    }
+    this.sourceCache.clear();
+  }
+
   private drawWithTexture(
     srcTex: WebGLTexture,
     width: number,

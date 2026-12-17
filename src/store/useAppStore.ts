@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { get as idbGet, set as idbSet } from 'idb-keyval';
+import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
 import { BUILTIN_PRESETS } from '../data/presets';
 import {
   cloneFilterParams,
@@ -16,11 +16,26 @@ import {
 import {
   createDemoPhotos,
   loadPhotoFile,
+  restorePhotoFromBlob,
   thumbPreviewCache,
+  type PersistedPhotoMeta,
 } from '../engine/imageLoader';
 import { webglRenderer } from '../engine/webglRenderer';
 
 const STORAGE_KEY_LIBRARY = 'mono_user_library_v1';
+const STORAGE_KEY_SESSION = 'mono_session_v1';
+const photoBlobKey = (id: string) => `mono_photo_blob_${id}`;
+
+interface PersistedSession {
+  activePhotoId: string | null;
+  activeTab: AppTab;
+  items: PersistedPhotoMeta[];
+}
+
+interface PersistedPhotoBlob {
+  bytes: ArrayBuffer;
+  type: string;
+}
 
 interface PersistedLibrary {
   customPresets: Preset[];
@@ -51,7 +66,8 @@ interface AppState {
   togglePhotoSelection: (id: string) => void;
   selectAllPhotos: () => void;
   clearPhotoSelection: () => void;
-  removePhotos: (ids: string[]) => void;
+  removePhotos: (ids: string[]) => Promise<void>;
+  clearAllPhotos: () => Promise<void>;
 
   applyPresetToPhoto: (photoId: string, presetId: string) => void;
   setPhotoIntensity: (photoId: string, intensity: number) => void;
@@ -77,6 +93,57 @@ interface AppState {
   importUserLibraryJson: (jsonText: string) => { addedPresets: number; addedFavs: number };
 }
 
+async function savePhotoBlobToIdb(photo: PhotoItem): Promise<void> {
+  try {
+    const bytes = await photo.file.arrayBuffer();
+    const record: PersistedPhotoBlob = {
+      bytes,
+      type: photo.file.type || 'image/jpeg',
+    };
+    await idbSet(photoBlobKey(photo.id), record);
+  } catch {
+    // Ignore quota errors gracefully
+  }
+}
+
+function buildSessionPayload(state: AppState): PersistedSession {
+  return {
+    activePhotoId: state.activePhotoId,
+    activeTab: state.activeTab,
+    items: state.photos.map((p) => ({
+      id: p.id,
+      name: p.name,
+      width: p.width,
+      height: p.height,
+      presetId: p.presetId,
+      intensity: p.intensity,
+      customParams: p.customParams,
+      transform: p.transform,
+      createdAt: p.createdAt,
+    })),
+  };
+}
+
+let sessionSaveTimer: number | null = null;
+function scheduleSessionSave(getState: () => AppState): void {
+  if (sessionSaveTimer !== null) {
+    window.clearTimeout(sessionSaveTimer);
+  }
+  sessionSaveTimer = window.setTimeout(() => {
+    sessionSaveTimer = null;
+    void idbSet(STORAGE_KEY_SESSION, buildSessionPayload(getState())).catch(() => {});
+  }, 250);
+}
+
+export function flushSessionSave(): void {
+  if (sessionSaveTimer !== null) {
+    window.clearTimeout(sessionSaveTimer);
+    sessionSaveTimer = null;
+  }
+  const st = useAppStore.getState();
+  if (!st.hydrated) return;
+  void idbSet(STORAGE_KEY_SESSION, buildSessionPayload(st)).catch(() => {});
+}
 async function persistLibrary(state: AppState) {
   try {
     const payload: PersistedLibrary = {
@@ -111,25 +178,61 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   hydrate: async () => {
     try {
-      const saved = await idbGet<PersistedLibrary>(STORAGE_KEY_LIBRARY);
-      if (saved) {
+      navigator.storage?.persist?.().catch(() => {});
+      const [savedLib, savedSession] = await Promise.all([
+        idbGet<PersistedLibrary>(STORAGE_KEY_LIBRARY),
+        idbGet<PersistedSession>(STORAGE_KEY_SESSION),
+      ]);
+
+      const settings = savedLib?.settings
+        ? { ...DEFAULT_SETTINGS, ...savedLib.settings }
+        : DEFAULT_SETTINGS;
+
+      if (savedLib) {
         set({
-          customPresets: Array.isArray(saved.customPresets) ? saved.customPresets : [],
-          favoriteIds: Array.isArray(saved.favoriteIds)
-            ? saved.favoriteIds
+          customPresets: Array.isArray(savedLib.customPresets) ? savedLib.customPresets : [],
+          favoriteIds: Array.isArray(savedLib.favoriteIds)
+            ? savedLib.favoriteIds
             : ['a6', 'm5', 'kp4', '800t', 'b5', 'tx4'],
-          settings: { ...DEFAULT_SETTINGS, ...(saved.settings ?? {}) },
-          importedLuts: Array.isArray(saved.importedLuts)
-            ? saved.importedLuts.map((l) => ({
+          settings,
+          importedLuts: Array.isArray(savedLib.importedLuts)
+            ? savedLib.importedLuts.map((l) => ({
                 id: l.id,
                 name: l.name,
                 size: l.size,
                 data: new Uint8Array(l.data),
               }))
             : [],
-          hydrated: true,
         });
-        return;
+      }
+
+      if (savedSession && Array.isArray(savedSession.items) && savedSession.items.length > 0) {
+        set({ isImporting: true });
+        try {
+          const restored: PhotoItem[] = [];
+          for (const meta of savedSession.items) {
+            try {
+              const blobRec = await idbGet<PersistedPhotoBlob>(photoBlobKey(meta.id));
+              if (!blobRec?.bytes) continue;
+              const blob = new Blob([blobRec.bytes], { type: blobRec.type || 'image/jpeg' });
+              restored.push(await restorePhotoFromBlob(blob, meta, settings.previewQuality));
+            } catch {
+              // Skip corrupted entry
+            }
+          }
+          if (restored.length > 0) {
+            const validActive = restored.some((p) => p.id === savedSession.activePhotoId)
+              ? savedSession.activePhotoId
+              : restored[0].id;
+            set({
+              photos: restored,
+              activePhotoId: validActive,
+              activeTab: savedSession.activeTab || 'studio',
+            });
+          }
+        } finally {
+          set({ isImporting: false });
+        }
       }
     } catch {
       // Fallback to defaults
@@ -137,7 +240,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ hydrated: true });
   },
 
-  setActiveTab: (tab) => set({ activeTab: tab }),
+  setActiveTab: (tab) => {
+    set({ activeTab: tab });
+    scheduleSessionSave(get);
+  },
 
   importFiles: async (fileList) => {
     const files = Array.from(fileList).filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|avif)$/i.test(f.name));
@@ -149,7 +255,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       const loaded: PhotoItem[] = [];
       for (const file of files) {
         try {
-          loaded.push(await loadPhotoFile(file, quality));
+          const item = await loadPhotoFile(file, quality);
+          loaded.push(item);
+          void savePhotoBlobToIdb(item);
         } catch {
           // Skip unreadable files without crashing batch
         }
@@ -163,6 +271,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             activeTab: loaded.length === 1 ? 'filters' : 'studio',
           };
         });
+        scheduleSessionSave(get);
       }
     } finally {
       set({ isImporting: false });
@@ -173,17 +282,24 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ isImporting: true });
     try {
       const demos = await createDemoPhotos();
+      for (const d of demos) {
+        void savePhotoBlobToIdb(d);
+      }
       set((state) => ({
         photos: [...demos, ...state.photos],
         activePhotoId: demos[0].id,
         activeTab: 'filters',
       }));
+      scheduleSessionSave(get);
     } finally {
       set({ isImporting: false });
     }
   },
 
-  selectPhoto: (id) => set({ activePhotoId: id }),
+  selectPhoto: (id) => {
+    set({ activePhotoId: id });
+    scheduleSessionSave(get);
+  },
 
   togglePhotoSelection: (id) =>
     set((state) => ({
@@ -197,13 +313,19 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   clearPhotoSelection: () => set({ selectedPhotoIds: [] }),
 
-  removePhotos: (ids) =>
+  removePhotos: async (ids) => {
+    const removeSet = new Set(ids);
+    const toRemove = get().photos.filter((p) => removeSet.has(p.id));
+    for (const p of toRemove) {
+      p.thumbSource.width = 1;
+      p.thumbSource.height = 1;
+      p.previewSource.width = 1;
+      p.previewSource.height = 1;
+      webglRenderer.invalidateCacheKey(p.id);
+      void idbDel(photoBlobKey(p.id)).catch(() => {});
+    }
+    thumbPreviewCache.clear();
     set((state) => {
-      const removeSet = new Set(ids);
-      for (const id of ids) {
-        webglRenderer.invalidateCacheKey(id);
-      }
-      thumbPreviewCache.clear();
       const remaining = state.photos.filter((p) => !removeSet.has(p.id));
       const nextActive =
         state.activePhotoId && !removeSet.has(state.activePhotoId)
@@ -214,23 +336,51 @@ export const useAppStore = create<AppState>((set, get) => ({
         activePhotoId: nextActive,
         selectedPhotoIds: state.selectedPhotoIds.filter((id) => !removeSet.has(id)),
       };
-    }),
+    });
+    scheduleSessionSave(get);
+  },
 
-  applyPresetToPhoto: (photoId, presetId) =>
+  clearAllPhotos: async () => {
+    const allPhotos = get().photos;
+    for (const p of allPhotos) {
+      p.thumbSource.width = 1;
+      p.thumbSource.height = 1;
+      p.previewSource.width = 1;
+      p.previewSource.height = 1;
+    }
+    webglRenderer.clearAllSourceTextures();
+    thumbPreviewCache.clear();
+    set({
+      photos: [],
+      activePhotoId: null,
+      selectedPhotoIds: [],
+      activeTab: 'studio',
+    });
+    await Promise.all([
+      idbDel(STORAGE_KEY_SESSION).catch(() => {}),
+      ...allPhotos.map((p) => idbDel(photoBlobKey(p.id)).catch(() => {})),
+    ]);
+  },
+
+  applyPresetToPhoto: (photoId, presetId) => {
     set((state) => ({
       photos: state.photos.map((p) =>
         p.id === photoId
           ? { ...p, presetId, customParams: null, intensity: 100 }
           : p,
       ),
-    })),
+    }));
+    scheduleSessionSave(get);
+  },
 
-  setPhotoIntensity: (photoId, intensity) =>
+  setPhotoIntensity: (photoId, intensity) => {
     set((state) => ({
       photos: state.photos.map((p) =>
         p.id === photoId ? { ...p, intensity } : p,
       ),
-    })),
+    }));
+    scheduleSessionSave(get);
+  },
 
   forkPresetToLab: (presetId) => {
     const state = get();
@@ -251,9 +401,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       ),
       activeTab: 'lab',
     });
+    scheduleSessionSave(get);
   },
 
-  updateActiveLabParams: (updater) =>
+  updateActiveLabParams: (updater) => {
     set((state) => {
       const active = state.photos.find((p) => p.id === state.activePhotoId);
       if (!active) return state;
@@ -268,23 +419,29 @@ export const useAppStore = create<AppState>((set, get) => ({
           p.id === active.id ? { ...p, customParams: nextParams } : p,
         ),
       };
-    }),
+    });
+    scheduleSessionSave(get);
+  },
 
-  resetActiveLabParams: () =>
+  resetActiveLabParams: () => {
     set((state) => ({
       photos: state.photos.map((p) =>
         p.id === state.activePhotoId
           ? { ...p, presetId: 'orig', customParams: cloneFilterParams(DEFAULT_FILTER_PARAMS), intensity: 100 }
           : p,
       ),
-    })),
+    }));
+    scheduleSessionSave(get);
+  },
 
-  updateActiveTransform: (updater) =>
+  updateActiveTransform: (updater) => {
     set((state) => ({
       photos: state.photos.map((p) =>
         p.id === state.activePhotoId ? { ...p, transform: updater(p.transform) } : p,
       ),
-    })),
+    }));
+    scheduleSessionSave(get);
+  },
 
   saveCustomPreset: ({ code, name, accentColor, forkedFrom }) => {
     const state = get();
@@ -321,6 +478,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     };
     set(nextState);
     void persistLibrary(get());
+    scheduleSessionSave(get);
     return newPreset;
   },
 
@@ -357,6 +515,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           : p,
       ),
     }));
+    scheduleSessionSave(get);
   },
 
   updateSettings: (partial) => {

@@ -83,9 +83,11 @@ export function StudioView() {
   const togglePhotoSelection = useAppStore((s) => s.togglePhotoSelection);
   const clearPhotoSelection = useAppStore((s) => s.clearPhotoSelection);
   const removePhotos = useAppStore((s) => s.removePhotos);
+  const clearAllPhotos = useAppStore((s) => s.clearAllPhotos);
   const updateSettings = useAppStore((s) => s.updateSettings);
 
   const [selectMode, setSelectMode] = useState(false);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const allPresets = [...customPresets, ...BUILTIN_PRESETS];
 
@@ -116,11 +118,37 @@ export function StudioView() {
             {settings.studioGridCols}×
           </button>
 
+          {photos.length > 0 && !selectMode && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmClearAll) {
+                  setConfirmClearAll(true);
+                  setTimeout(() => setConfirmClearAll(false), 3000);
+                } else {
+                  setConfirmClearAll(false);
+                  void clearAllPhotos();
+                }
+              }}
+              title="Очистить все загруженные фото и буфер"
+              aria-label="Сбросить все фото"
+              className={`px-2 py-1 rounded border text-[11px] flex items-center gap-1 transition ${
+                confirmClearAll
+                  ? 'border-rose-500 bg-rose-500/20 text-rose-400 font-semibold'
+                  : 'mono-border mono-muted hover:opacity-80'
+              }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {confirmClearAll && <span>Очистить?</span>}
+            </button>
+          )}
+
           {photos.length > 0 && (
             <button
               type="button"
               onClick={() => {
                 if (selectMode) clearPhotoSelection();
+                setConfirmClearAll(false);
                 setSelectMode(!selectMode);
               }}
               className={`text-[11px] px-2.5 py-1 rounded border transition ${

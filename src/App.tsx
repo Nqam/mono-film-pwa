@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useAppStore } from './store/useAppStore';
+import { flushSessionSave, useAppStore } from './store/useAppStore';
 import {
   fetchRemoteVersion,
   initPwaUpdater,
@@ -60,16 +60,25 @@ export function App() {
 
     void checkRemote();
     const onVis = () => {
-      if (document.visibilityState === 'visible') void checkRemote();
+      if (document.visibilityState === 'visible') {
+        void checkRemote();
+      } else if (document.visibilityState === 'hidden') {
+        flushSessionSave();
+      }
     };
     const onPageShow = () => {
       void checkRemote();
     };
+    const onPageHide = () => {
+      flushSessionSave();
+    };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }, [hydrate]);
 

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from './store/useAppStore';
 import {
-  checkAndApplyPwaUpdate,
   fetchRemoteVersion,
   initPwaUpdater,
   isRemoteNewer,
@@ -16,12 +15,14 @@ import { SettingsView } from './views/SettingsView';
 
 export function App() {
   const activeTab = useAppStore((s) => s.activeTab);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
   const settings = useAppStore((s) => s.settings);
   const hydrate = useAppStore((s) => s.hydrate);
   const [hasUpdate, setHasUpdate] = useState(false);
   const [remoteVer, setRemoteVer] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
-  const lastCheckRef = useRef(0);
+  const checkingRef = useRef(false);
+  const remoteVerRef = useRef<string | null>(null);
 
   useEffect(() => {
     void hydrate();
@@ -30,17 +31,28 @@ export function App() {
     }
     initPwaUpdater((info) => {
       setHasUpdate(true);
-      if (info?.version) setRemoteVer(info.version);
+      if (info?.version) {
+        setRemoteVer(info.version);
+        remoteVerRef.current = info.version;
+      }
     });
 
     const checkRemote = async () => {
-      const now = Date.now();
-      if (now - lastCheckRef.current < 180_000) return;
-      lastCheckRef.current = now;
-      const info = await fetchRemoteVersion();
-      if (isRemoteNewer(info)) {
-        setHasUpdate(true);
-        setRemoteVer(info!.version);
+      if (checkingRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      checkingRef.current = true;
+      try {
+        const info = await fetchRemoteVersion();
+        if (isRemoteNewer(info)) {
+          setHasUpdate(true);
+          if (info!.version !== remoteVerRef.current) {
+            setBannerDismissed(false);
+          }
+          remoteVerRef.current = info!.version;
+          setRemoteVer(info!.version);
+        }
+      } finally {
+        checkingRef.current = false;
       }
     };
 
@@ -48,8 +60,15 @@ export function App() {
     const onVis = () => {
       if (document.visibilityState === 'visible') void checkRemote();
     };
+    const onPageShow = () => {
+      void checkRemote();
+    };
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, [hydrate]);
 
   // Sync theme, font, accent, and <meta name="theme-color">
@@ -94,24 +113,19 @@ export function App() {
 
   return (
     <div className="app-shell sm:border-x mono-border">
-      <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-        {activeTab === 'studio' && <StudioView />}
-        {activeTab === 'filters' && <FilterGridView />}
-        {activeTab === 'lab' && <ConstructorView />}
-        {activeTab === 'transform' && <TransformView />}
-        {activeTab === 'batch' && <BatchView />}
-        {activeTab === 'settings' && <SettingsView hasPendingUpdate={hasUpdate} />}
-      </main>
-      {hasUpdate && !bannerDismissed && (
-        <div className="px-3 py-2 bg-amber-400 text-black text-xs font-medium flex items-center justify-between gap-2 shrink-0 z-30">
-          <span>Доступно обновление {remoteVer ? `v${remoteVer}` : ''} с GitHub</span>
+      {hasUpdate && !bannerDismissed && activeTab !== 'settings' && (
+        <div
+          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 50px)' }}
+          className="absolute left-3 right-3 z-40 rounded-xl bg-amber-400 text-black shadow-lg px-3 py-2 text-xs font-medium flex items-center justify-between gap-2"
+        >
+          <span>Доступно обновление {remoteVer ? `v${remoteVer}` : ''}</span>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => void checkAndApplyPwaUpdate()}
-              className="px-2.5 py-1 rounded bg-black text-white text-[11px] font-semibold"
+              onClick={() => setActiveTab('settings')}
+              className="px-2.5 py-1 rounded-lg bg-black text-white text-[11px] font-semibold"
             >
-              Обновить
+              Обновить →
             </button>
             <button
               type="button"
@@ -124,6 +138,16 @@ export function App() {
           </div>
         </div>
       )}
+      <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
+        {activeTab === 'studio' && <StudioView />}
+        {activeTab === 'filters' && <FilterGridView />}
+        {activeTab === 'lab' && <ConstructorView />}
+        {activeTab === 'transform' && <TransformView />}
+        {activeTab === 'batch' && <BatchView />}
+        {activeTab === 'settings' && (
+          <SettingsView hasPendingUpdate={hasUpdate} remoteVersion={remoteVer} />
+        )}
+      </main>
       <BottomNav hasUpdate={hasUpdate} />
     </div>
   );

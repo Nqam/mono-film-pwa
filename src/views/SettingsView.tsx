@@ -5,7 +5,13 @@ import { checkAndApplyPwaUpdate } from '../utils/pwaUpdater';
 import { webglRenderer } from '../engine/webglRenderer';
 import { triggerDownloadBlob } from '../utils/exportHelper';
 
-export function SettingsView({ hasPendingUpdate }: { hasPendingUpdate: boolean }) {
+export function SettingsView({
+  hasPendingUpdate,
+  remoteVersion,
+}: {
+  hasPendingUpdate: boolean;
+  remoteVersion?: string | null;
+}) {
   const settings = useAppStore((s) => s.settings);
   const customPresets = useAppStore((s) => s.customPresets);
   const favoriteIds = useAppStore((s) => s.favoriteIds);
@@ -16,7 +22,7 @@ export function SettingsView({ hasPendingUpdate }: { hasPendingUpdate: boolean }
   const [checking, setChecking] = useState(false);
   const [updateMsg, setUpdateMsg] = useState(
     hasPendingUpdate
-      ? 'Доступна новая версия на GitHub Pages!'
+      ? `Доступна новая версия ${remoteVersion ? `v${remoteVersion}` : ''} на GitHub Pages!`
       : `Установлена сборка v${__APP_VERSION__} (${__BUILD_ID__})`,
   );
   const [importStatus, setImportStatus] = useState<string | null>(null);
@@ -49,7 +55,11 @@ export function SettingsView({ hasPendingUpdate }: { hasPendingUpdate: boolean }
 
       <div className="flex-1 overflow-y-auto no-scrollbar p-3.5 pb-6 space-y-3.5 text-xs">
         {/* GitHub PWA Update Card */}
-        <section className="p-3.5 rounded-xl border mono-border mono-surface space-y-2.5">
+        <section
+          className={`p-3.5 rounded-xl border mono-surface space-y-2.5 ${
+            hasPendingUpdate ? 'border-amber-400' : 'mono-border'
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="font-semibold">Обновление приложения (GitHub)</span>
             <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-400">

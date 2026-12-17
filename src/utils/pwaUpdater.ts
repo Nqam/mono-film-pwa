@@ -35,14 +35,26 @@ export function initPwaUpdater(onNeedRefresh: (info?: RemoteVersionInfo) => void
 }
 
 export async function fetchRemoteVersion(): Promise<RemoteVersionInfo | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return null;
+  }
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 4000);
   try {
     const res = await fetch(`./version.json?t=${Date.now()}`, {
       cache: 'no-store',
+      signal: controller.signal,
     });
     if (!res.ok) return null;
-    return (await res.json()) as RemoteVersionInfo;
+    const data = (await res.json()) as Partial<RemoteVersionInfo>;
+    if (typeof data?.version !== 'string' || typeof data?.buildId !== 'string') {
+      return null;
+    }
+    return data as RemoteVersionInfo;
   } catch {
     return null;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 

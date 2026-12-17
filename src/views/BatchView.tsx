@@ -246,6 +246,7 @@ export function BatchView() {
                 applyPresetToBatch(effectiveSelected, batchPresetId, v);
               }}
               ariaLabel="Интенсивность пакетного фильтра"
+              scrollSafe={false}
             />
           </div>
 

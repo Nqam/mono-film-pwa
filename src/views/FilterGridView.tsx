@@ -228,6 +228,7 @@ export function FilterGridView() {
             value={activePhoto.intensity}
             onChange={(v) => setPhotoIntensity(activePhoto.id, v)}
             ariaLabel="Сила фильтра"
+            scrollSafe={false}
           />
         </div>
         <span className="text-[11px] font-mono w-8 text-right">{activePhoto.intensity}%</span>

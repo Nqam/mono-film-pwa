@@ -40,6 +40,25 @@ const FONTS: Array<{ id: TextFontFamily; label: string }> = [
 
 const TEXT_COLORS = ['#ffffff', '#000000', '#f59e0b', '#fb7185', '#38bdf8', '#d4d4d8'];
 
+const BORDER_COLORS = [
+  '#ffffff',
+  '#f5f0e6',
+  '#e5dfd5',
+  '#d4d4d8',
+  '#52525b',
+  '#18181b',
+  '#000000',
+  '#1e293b',
+  '#0f2922',
+  '#3b1d26',
+  '#7c2d12',
+  '#b45309',
+  '#d4a373',
+  '#fecdd3',
+  '#bae6fd',
+  '#bbf7d0',
+];
+
 export function TransformView() {
   const photos = useAppStore((s) => s.photos);
   const activePhotoId = useAppStore((s) => s.activePhotoId);
@@ -461,24 +480,56 @@ export function TransformView() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] mono-muted">Цвет:</span>
-              {['#ffffff', '#f5f0e6', '#111111', '#000000'].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() =>
-                    updateActiveTransform((prev) => ({
-                      ...prev,
-                      border: { ...prev.border, enabled: true, color: c },
-                    }))
-                  }
-                  className={`w-6 h-6 rounded-full border ${
-                    tr.border.color === c ? 'ring-2 ring-amber-400 border-transparent' : 'mono-border'
-                  }`}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="mono-muted">Цвет рамки</span>
+                <span className="font-mono text-[10px] mono-muted uppercase">{tr.border.color}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {BORDER_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={`Цвет рамки ${c}`}
+                    onClick={() =>
+                      updateActiveTransform((prev) => ({
+                        ...prev,
+                        border: { ...prev.border, enabled: true, color: c },
+                      }))
+                    }
+                    className={`w-6 h-6 rounded-full border ${
+                      tr.border.color.toLowerCase() === c
+                        ? 'ring-2 ring-amber-400 border-transparent'
+                        : 'mono-border'
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+                <label
+                  title="Выбрать любой цвет"
+                  className="relative w-6 h-6 rounded-full border mono-border cursor-pointer flex items-center justify-center overflow-hidden"
+                  style={{
+                    background:
+                      'conic-gradient(from 0deg, #ef4444, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444)',
+                  }}
+                >
+                  <span className="w-3 h-3 rounded-full bg-black/70 text-white text-[9px] leading-none flex items-center justify-center font-bold">
+                    +
+                  </span>
+                  <input
+                    type="color"
+                    aria-label="Свой цвет рамки"
+                    value={tr.border.color}
+                    onChange={(e) =>
+                      updateActiveTransform((prev) => ({
+                        ...prev,
+                        border: { ...prev.border, enabled: true, color: e.target.value },
+                      }))
+                    }
+                    className="sr-only"
+                  />
+                </label>
+              </div>
             </div>
           </div>
         )}

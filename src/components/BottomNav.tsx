@@ -35,7 +35,7 @@ export function BottomNav({ hasUpdate }: { hasUpdate?: boolean }) {
   return (
     <nav
       aria-label="Основная навигация"
-      className="grid grid-cols-5 border-t mono-border mono-surface pt-1.5 safe-x safe-bottom shrink-0 mt-auto select-none"
+      className="mono-bottombar select-none"
     >
       {TABS.map((t) => {
         const active =
@@ -45,7 +45,7 @@ export function BottomNav({ hasUpdate }: { hasUpdate?: boolean }) {
             key={t.id}
             type="button"
             onClick={() => setActiveTab(t.id)}
-            className={`relative flex flex-col items-center justify-center gap-0.5 py-0.5 transition-opacity ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 transition-opacity ${
               active ? 'opacity-100' : 'opacity-45 hover:opacity-75'
             }`}
           >

@@ -5,7 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const APP_VERSION = '1.1.4';
+const APP_VERSION = '1.2.0';
 const BUILD_TIME = new Date().toISOString();
 const BUILD_ID = BUILD_TIME.replace(/[-:TZ.]/g, '').slice(0, 14);
 
@@ -56,7 +56,7 @@ export default defineConfig({
         name: 'MONO — Film & Preset Studio',
         short_name: 'MONO',
         description: 'Minimalist film filter studio & preset lab for mobile photography',
-        theme_color: '#000000',
+        theme_color: '#0c0c0c',
         background_color: '#000000',
         display: 'standalone',
         orientation: 'portrait',

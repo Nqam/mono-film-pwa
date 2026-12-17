@@ -49,9 +49,9 @@ export function App() {
         `font-ui-${settings.uiFont}`,
         `accent-${settings.accentPalette}`,
       );
-      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      const metaTheme = document.getElementById('theme-color-meta');
       if (metaTheme) {
-        metaTheme.setAttribute('content', resolved === 'oled' ? '#000000' : '#fafafa');
+        metaTheme.setAttribute('content', resolved === 'oled' ? '#0c0c0c' : '#ffffff');
       }
     };
 
@@ -61,7 +61,7 @@ export function App() {
   }, [settings.theme, settings.uiFont, settings.accentPalette]);
 
   return (
-    <div className="fixed inset-0 w-full max-w-xl mx-auto flex flex-col mono-bg overflow-hidden sm:border-x mono-border">
+    <div className="app-shell sm:border-x mono-border">
       <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
         {activeTab === 'studio' && <StudioView />}
         {activeTab === 'filters' && <FilterGridView />}

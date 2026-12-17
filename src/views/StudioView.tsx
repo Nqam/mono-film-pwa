@@ -96,7 +96,7 @@ export function StudioView() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top safe-x pb-2.5 border-b mono-border flex items-center justify-between shrink-0">
+      <header className="mono-appbar">
         <div className="flex items-center gap-2">
           <span className="text-sm font-bold tracking-[0.26em]">MONO</span>
           {photos.length > 0 && (
@@ -156,7 +156,7 @@ export function StudioView() {
         }}
       />
 
-      <div className="flex-1 overflow-y-auto no-scrollbar p-2.5">
+      <div className="flex-1 overflow-y-auto no-scrollbar p-2.5 pb-6">
         {isImporting && (
           <div className="mb-2.5 p-2.5 rounded-lg border mono-border mono-surface text-xs text-center mono-muted">
             Загрузка и подготовка фотографий…

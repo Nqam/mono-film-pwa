@@ -146,7 +146,7 @@ export function ConstructorView() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top safe-x pb-2.5 border-b mono-border flex items-center justify-between gap-2 shrink-0">
+      <header className="mono-appbar">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold uppercase tracking-wider">Конструктор</span>
           {basePreset && basePreset.id !== 'orig' && (
@@ -285,7 +285,7 @@ export function ConstructorView() {
       </div>
 
       {/* Tool Controls */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 space-y-3">
+      <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 pb-6 space-y-3">
         {section === 'light' && (
           <>
             <SliderRow label="Экспозиция" value={params.exposure} min={-100} max={100} dot="#facc15" onChange={(v) => setNum('exposure', v)} onReset={() => setNum('exposure', 0)} />

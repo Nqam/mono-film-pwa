@@ -130,7 +130,7 @@ export function BatchView() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top safe-x pb-2.5 border-b mono-border flex items-center justify-between shrink-0">
+      <header className="mono-appbar">
         <span className="text-xs font-semibold uppercase tracking-wider">Пакетная обработка</span>
         <div className="flex items-center gap-2">
           <button
@@ -251,7 +251,7 @@ export function BatchView() {
           </div>
 
           {/* Photo Grid */}
-          <div className="flex-1 overflow-y-auto no-scrollbar p-2.5">
+          <div className="flex-1 overflow-y-auto no-scrollbar p-2.5 pb-6">
             <div
               className="grid gap-2"
               style={{

@@ -188,7 +188,7 @@ export function TransformView() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top safe-x pb-2.5 border-b mono-border flex items-center justify-between shrink-0">
+      <header className="mono-appbar">
         <button
           type="button"
           onClick={() => setActiveTab('filters')}
@@ -273,7 +273,7 @@ export function TransformView() {
       </div>
 
       {/* Controls */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 space-y-3">
+      <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 pb-6 space-y-3">
         {subTab === 'crop' && (
           <>
             <div className="flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">

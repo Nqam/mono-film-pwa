@@ -43,11 +43,11 @@ export function SettingsView({ hasPendingUpdate }: { hasPendingUpdate: boolean }
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top safe-x pb-2.5 border-b mono-border shrink-0">
+      <header className="mono-appbar">
         <span className="text-xs font-semibold uppercase tracking-wider">Настройки и PWA</span>
       </header>
 
-      <div className="flex-1 overflow-y-auto no-scrollbar p-3.5 space-y-3.5 text-xs">
+      <div className="flex-1 overflow-y-auto no-scrollbar p-3.5 pb-6 space-y-3.5 text-xs">
         {/* GitHub PWA Update Card */}
         <section className="p-3.5 rounded-xl border mono-border mono-surface space-y-2.5">
           <div className="flex items-center justify-between">

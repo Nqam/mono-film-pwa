@@ -116,7 +116,7 @@ export function FilterGridView() {
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Top Bar */}
-      <header className="safe-top safe-x pb-2.5 border-b mono-border flex items-center justify-between gap-2 shrink-0">
+      <header className="mono-appbar">
         <button
           type="button"
           onClick={() => setActiveTab('studio')}
@@ -298,7 +298,7 @@ export function FilterGridView() {
       )}
 
       {/* Live Filter Grid */}
-      <div className="flex-1 overflow-y-auto no-scrollbar p-2">
+      <div className="flex-1 overflow-y-auto no-scrollbar p-2 pb-6">
         {filteredPresets.length === 0 ? (
           <div className="py-10 text-center text-xs mono-muted">
             Нет фильтров в этой категории

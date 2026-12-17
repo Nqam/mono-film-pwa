@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Crop, Download, Pencil, Search, Star } from 'lucide-react';
+import { ChevronDown, ChevronUp, Crop, Download, Pencil, Search, Star } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
+import { MonoSlider } from '../components/MonoSlider';
 import { FilterTile } from '../components/FilterTile';
 import { renderPhotoToFile, saveSinglePhoto } from '../utils/exportHelper';
 import type { PresetCategory } from '../types/filter';
@@ -37,6 +38,7 @@ export function FilterGridView() {
   const loadDemoPhotos = useAppStore((s) => s.loadDemoPhotos);
 
   const [catTab, setCatTab] = useState<FilterTabId>('all');
+  const [previewCollapsed, setPreviewCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [saving, setSaving] = useState(false);
@@ -134,6 +136,30 @@ export function FilterGridView() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          {previewCollapsed && (
+            <>
+              <button
+                type="button"
+                onClick={() => toggleFavorite(currentPreset.id)}
+                title="В избранное"
+                className="p-1.5 rounded-lg border mono-border"
+              >
+                <Star
+                  className={`w-3.5 h-3.5 ${
+                    isFav ? 'text-amber-400 fill-amber-400' : 'mono-muted'
+                  }`}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => forkPresetToLab(currentPreset.id)}
+                title="Взять за основу в Конструкторе"
+                className="p-1.5 rounded-lg border mono-border text-sky-400"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('transform')}
@@ -154,54 +180,73 @@ export function FilterGridView() {
         </div>
       </header>
 
-      {/* Main Live Preview */}
-      <div className="relative px-3 py-2 flex items-center justify-center shrink-0 h-[36vh] min-h-[210px] max-h-[340px]">
-        <LiveCanvas
-          photoId={activePhoto.id}
-          source={activePhoto.previewSource}
-          params={effectiveParams}
-          intensity={activePhoto.intensity}
-          transform={activePhoto.transform}
-          lut={activeLut}
-        />
+      {/* Main Live Preview (collapsible) */}
+      {!previewCollapsed && (
+        <div className="relative px-3 py-2 flex items-center justify-center shrink-0 h-[36vh] min-h-[210px] max-h-[340px]">
+          <LiveCanvas
+            photoId={activePhoto.id}
+            source={activePhoto.previewSource}
+            params={effectiveParams}
+            intensity={activePhoto.intensity}
+            transform={activePhoto.transform}
+            lut={activeLut}
+          />
 
-        {/* Floating Quick Actions */}
-        <div className="absolute right-4 bottom-3 flex flex-col gap-1.5">
-          <button
-            type="button"
-            onClick={() => toggleFavorite(currentPreset.id)}
-            title="В избранное"
-            className="w-8 h-8 rounded-full bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center"
-          >
-            <Star
-              className={`w-3.5 h-3.5 ${
-                isFav ? 'text-amber-400 fill-amber-400' : 'text-white/75'
-              }`}
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => forkPresetToLab(currentPreset.id)}
-            title="Взять за основу в Конструкторе"
-            className="w-8 h-8 rounded-full bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center text-sky-400"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-          </button>
+          {/* Floating Quick Actions */}
+          <div className="absolute right-4 bottom-3 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={() => toggleFavorite(currentPreset.id)}
+              title="В избранное"
+              className="w-8 h-8 rounded-full bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center"
+            >
+              <Star
+                className={`w-3.5 h-3.5 ${
+                  isFav ? 'text-amber-400 fill-amber-400' : 'text-white/75'
+                }`}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => forkPresetToLab(currentPreset.id)}
+              title="Взять за основу в Конструкторе"
+              className="w-8 h-8 rounded-full bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center text-sky-400"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Intensity Slider */}
-      <div className="px-4 pb-1.5 flex items-center gap-3 shrink-0">
+      {/* Intensity Slider + Collapse Preview Toggle */}
+      <div className="px-3 pb-1.5 pt-1 flex items-center gap-2.5 shrink-0">
         <span className="text-[10px] uppercase tracking-wider mono-muted">Сила</span>
-        <input
-          type="range"
-          min={0}
-          max={100}
-          value={activePhoto.intensity}
-          onChange={(e) => setPhotoIntensity(activePhoto.id, Number(e.target.value))}
-          className="mono-range flex-1"
-        />
+        <div className="flex-1">
+          <MonoSlider
+            min={0}
+            max={100}
+            value={activePhoto.intensity}
+            onChange={(v) => setPhotoIntensity(activePhoto.id, v)}
+            ariaLabel="Сила фильтра"
+          />
+        </div>
         <span className="text-[11px] font-mono w-8 text-right">{activePhoto.intensity}%</span>
+        <button
+          type="button"
+          onClick={() => setPreviewCollapsed(!previewCollapsed)}
+          aria-label={previewCollapsed ? 'Развернуть превью' : 'Свернуть превью'}
+          title={previewCollapsed ? 'Развернуть большое превью' : 'Свернуть большое превью'}
+          className="px-2 py-1 rounded-md border mono-border mono-muted flex items-center gap-1 text-[10px] shrink-0"
+        >
+          {previewCollapsed ? (
+            <>
+              <ChevronDown className="w-3.5 h-3.5" />
+              <span>Превью</span>
+            </>
+          ) : (
+            <ChevronUp className="w-3.5 h-3.5" />
+          )}
+        </button>
       </div>
 
       {/* Category Tabs + Search + Grid Density */}

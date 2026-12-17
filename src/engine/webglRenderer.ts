@@ -77,6 +77,12 @@ uniform float uDuotoneAmount;
 uniform vec3 uDuotoneShadow;
 uniform vec3 uDuotoneHighlight;
 
+// Fujifilm-style Partial Color
+uniform float uHasPartialColor;
+uniform float uPartialHue;
+uniform float uPartialRange;
+uniform float uPartialSatBoost;
+
 vec3 rgb2hsl(vec3 c) {
   float maxC = max(max(c.r, c.g), c.b);
   float minC = min(min(c.r, c.g), c.b);
@@ -302,6 +308,20 @@ void main() {
     float monoD = dot(col, vec3(0.299, 0.587, 0.114));
     vec3 duo = mix(uDuotoneShadow, uDuotoneHighlight, smoothstep(0.05, 0.95, monoD));
     col = mix(col, duo, uDuotoneAmount);
+  }
+
+  // 12b. Fujifilm-style Partial Color (keep target rainbow hue, desaturate all else)
+  if (uHasPartialColor > 0.5) {
+    vec3 pHsl = rgb2hsl(col);
+    float dHue = hueDistance(pHsl.x, uPartialHue / 360.0);
+    float halfWidth = uPartialRange / 360.0;
+    float hueKeep = smoothstep(halfWidth * 1.45, halfWidth * 0.55, dHue);
+    float satKeep = smoothstep(0.08, 0.24, pHsl.y);
+    float lumKeep = smoothstep(0.04, 0.14, pHsl.z) * (1.0 - smoothstep(0.90, 0.99, pHsl.z));
+    float keepMask = clamp(hueKeep * satKeep * lumKeep, 0.0, 1.0);
+    float monoP = dot(col, vec3(0.299, 0.587, 0.114));
+    vec3 boosted = mix(vec3(monoP), col, 1.0 + uPartialSatBoost);
+    col = mix(vec3(monoP), clamp(boosted, 0.0, 1.0), keepMask);
   }
 
   // 13. Split Toning
@@ -677,6 +697,15 @@ class MonoWebGLRenderer {
       gl.uniform3fv(gl.getUniformLocation(prog, 'uDuotoneHighlight'), params.duotone.highlight);
     } else {
       set1f('uDuotoneAmount', 0.0);
+    }
+
+    if (params.partialColor) {
+      set1f('uHasPartialColor', 1.0);
+      set1f('uPartialHue', params.partialColor.hue);
+      set1f('uPartialRange', params.partialColor.range);
+      set1f('uPartialSatBoost', params.partialColor.satBoost ?? 0.28);
+    } else {
+      set1f('uHasPartialColor', 0.0);
     }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

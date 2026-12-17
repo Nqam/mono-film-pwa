@@ -5,7 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const BUILD_TIME = new Date().toISOString();
 const BUILD_ID = BUILD_TIME.replace(/[-:TZ.]/g, '').slice(0, 14);
 

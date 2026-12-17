@@ -6,8 +6,8 @@ import { LruCache } from '../imageLoader';
 import { DEFAULT_CURVES } from '../../types/filter';
 
 describe('MONO Filter Engine', () => {
-  it('contains 80+ unique built-in presets with valid codes and categories', () => {
-    expect(BUILTIN_PRESETS.length).toBeGreaterThanOrEqual(80);
+  it('contains 91+ unique built-in presets including 7 rainbow Partial Color filters', () => {
+    expect(BUILTIN_PRESETS.length).toBeGreaterThanOrEqual(91);
     const ids = new Set(BUILTIN_PRESETS.map((p) => p.id));
     expect(ids.size).toBe(BUILTIN_PRESETS.length);
 
@@ -17,6 +17,16 @@ describe('MONO Filter Engine', () => {
       expect(Number.isFinite(preset.params.exposure)).toBe(true);
       expect(Number.isFinite(preset.params.contrast)).toBe(true);
       expect(Number.isFinite(preset.params.grain)).toBe(true);
+    }
+
+    const partialIds = ['pc-r', 'pc-o', 'pc-y', 'pc-g', 'pc-c', 'pc-b', 'pc-v'];
+    for (const id of partialIds) {
+      const pr = BUILTIN_PRESETS.find((p) => p.id === id);
+      expect(pr).toBeDefined();
+      expect(pr?.category).toBe('unusual');
+      expect(pr?.params.partialColor).toBeDefined();
+      expect(pr!.params.partialColor!.hue).toBeGreaterThanOrEqual(0);
+      expect(pr!.params.partialColor!.range).toBeGreaterThan(0);
     }
   });
 

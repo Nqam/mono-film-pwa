@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
+import { MonoSlider } from '../components/MonoSlider';
 import { renderPhotoToFile, saveSinglePhoto } from '../utils/exportHelper';
 import type {
   AspectRatioOption,
@@ -330,18 +331,14 @@ export function TransformView() {
                 <span>Выравнивание горизонта</span>
                 <span className="font-mono mono-muted">{tr.straighten}°</span>
               </div>
-              <input
-                type="range"
+              <MonoSlider
                 min={-45}
                 max={45}
                 value={tr.straighten}
-                onChange={(e) =>
-                  updateActiveTransform((prev) => ({
-                    ...prev,
-                    straighten: Number(e.target.value),
-                  }))
+                onChange={(v) =>
+                  updateActiveTransform((prev) => ({ ...prev, straighten: v }))
                 }
-                className="mono-range"
+                ariaLabel="Выравнивание горизонта"
               />
             </div>
 
@@ -367,31 +364,29 @@ export function TransformView() {
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="range"
+                <MonoSlider
                   min={0}
                   max={Math.max(0, Math.round((1 - tr.crop.w) * 100))}
                   value={Math.round(tr.crop.x * 100)}
-                  onChange={(e) =>
+                  onChange={(v) =>
                     updateActiveTransform((prev) => ({
                       ...prev,
-                      crop: { ...prev.crop, x: Number(e.target.value) / 100 },
+                      crop: { ...prev.crop, x: v / 100 },
                     }))
                   }
-                  className="mono-range"
+                  ariaLabel="Сдвиг кадра X"
                 />
-                <input
-                  type="range"
+                <MonoSlider
                   min={0}
                   max={Math.max(0, Math.round((1 - tr.crop.h) * 100))}
                   value={Math.round(tr.crop.y * 100)}
-                  onChange={(e) =>
+                  onChange={(v) =>
                     updateActiveTransform((prev) => ({
                       ...prev,
-                      crop: { ...prev.crop, y: Number(e.target.value) / 100 },
+                      crop: { ...prev.crop, y: v / 100 },
                     }))
                   }
-                  className="mono-range"
+                  ariaLabel="Сдвиг кадра Y"
                 />
               </div>
             </div>
@@ -423,18 +418,17 @@ export function TransformView() {
                 <span>Толщина поля</span>
                 <span className="font-mono mono-muted">{tr.border.size}%</span>
               </div>
-              <input
-                type="range"
+              <MonoSlider
                 min={1}
                 max={24}
                 value={tr.border.size}
-                onChange={(e) =>
+                onChange={(v) =>
                   updateActiveTransform((prev) => ({
                     ...prev,
-                    border: { ...prev.border, enabled: true, size: Number(e.target.value) },
+                    border: { ...prev.border, enabled: true, size: v },
                   }))
                 }
-                className="mono-range"
+                ariaLabel="Толщина рамки"
               />
             </div>
 
@@ -565,15 +559,12 @@ export function TransformView() {
                       <span>Размер</span>
                       <span>{activeLayer.fontSize}</span>
                     </div>
-                    <input
-                      type="range"
+                    <MonoSlider
                       min={10}
                       max={72}
                       value={activeLayer.fontSize}
-                      onChange={(e) =>
-                        updateLayer(activeLayer.id, { fontSize: Number(e.target.value) })
-                      }
-                      className="mono-range"
+                      onChange={(v) => updateLayer(activeLayer.id, { fontSize: v })}
+                      ariaLabel="Размер текста"
                     />
                   </div>
                   <div className="space-y-0.5">
@@ -581,15 +572,12 @@ export function TransformView() {
                       <span>Прозрачность</span>
                       <span>{Math.round(activeLayer.opacity * 100)}%</span>
                     </div>
-                    <input
-                      type="range"
+                    <MonoSlider
                       min={15}
                       max={100}
                       value={Math.round(activeLayer.opacity * 100)}
-                      onChange={(e) =>
-                        updateLayer(activeLayer.id, { opacity: Number(e.target.value) / 100 })
-                      }
-                      className="mono-range"
+                      onChange={(v) => updateLayer(activeLayer.id, { opacity: v / 100 })}
+                      ariaLabel="Прозрачность текста"
                     />
                   </div>
                 </div>

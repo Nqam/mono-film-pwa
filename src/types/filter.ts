@@ -32,6 +32,12 @@ export interface DuotoneParams {
   amount: number; // 0..1
 }
 
+export interface PartialColorParams {
+  hue: number; // 0..360
+  range: number; // degrees half-width e.g. 20..40
+  satBoost?: number; // 0..0.6
+}
+
 export interface FilterParams {
   // Light
   exposure: number; // -100..100
@@ -75,9 +81,10 @@ export interface FilterParams {
   chromaticAberration: number; // 0..100
   invert: boolean;
 
-  // Special matrices / duotone / 3D LUT
+  // Special matrices / duotone / partial color / 3D LUT
   colorMatrix?: number[]; // 9 numbers (3x3 row-major)
   duotone?: DuotoneParams;
+  partialColor?: PartialColorParams;
   lutId?: string;
 }
 
@@ -177,6 +184,7 @@ export interface AppSettings {
   accentPalette: 'amber' | 'coral' | 'sky' | 'emerald' | 'mono';
   studioGridCols: 2 | 3 | 4;
   filterGridCols: 2 | 3 | 4;
+  batchGridCols: 2 | 3 | 4;
   previewQuality: 'eco' | 'balanced' | 'max';
   exportFormat: 'image/jpeg' | 'image/webp' | 'image/png';
   exportQuality: number; // 0.6..1.0
@@ -275,6 +283,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   accentPalette: 'amber',
   studioGridCols: 3,
   filterGridCols: 3,
+  batchGridCols: 2,
   previewQuality: 'balanced',
   exportFormat: 'image/jpeg',
   exportQuality: 0.94,
@@ -316,6 +325,7 @@ export function createFilterParams(partial: DeepPartialFilter = {}): FilterParam
           amount: partial.duotone.amount,
         }
       : undefined,
+    partialColor: partial.partialColor ? { ...partial.partialColor } : undefined,
   };
 }
 

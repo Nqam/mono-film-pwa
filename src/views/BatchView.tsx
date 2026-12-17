@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Archive, Check, Download, Plus } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
+import { MonoSlider } from '../components/MonoSlider';
 import { webglRenderer } from '../engine/webglRenderer';
 import { renderPhotoToFile, saveBatchFiles } from '../utils/exportHelper';
 import type { PhotoItem } from '../types/filter';
@@ -71,7 +72,13 @@ export function BatchView() {
   const selectAllPhotos = useAppStore((s) => s.selectAllPhotos);
   const clearPhotoSelection = useAppStore((s) => s.clearPhotoSelection);
   const applyPresetToBatch = useAppStore((s) => s.applyPresetToBatch);
+  const updateSettings = useAppStore((s) => s.updateSettings);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
+
+  const cycleBatchGrid = () => {
+    const next = settings.batchGridCols === 2 ? 3 : settings.batchGridCols === 3 ? 4 : 2;
+    updateSettings({ batchGridCols: next });
+  };
 
   const [presetScope, setPresetScope] = useState<'fav' | 'custom' | 'all'>('fav');
   const [batchPresetId, setBatchPresetId] = useState<string>('a6');
@@ -126,6 +133,14 @@ export function BatchView() {
       <header className="safe-top px-3 pb-2 pt-2 border-b mono-border flex items-center justify-between shrink-0">
         <span className="text-xs font-semibold uppercase tracking-wider">Пакетная обработка</span>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={cycleBatchGrid}
+            className="text-[11px] font-mono px-2 py-1 rounded border mono-border mono-muted"
+            title="Размер сетки"
+          >
+            {settings.batchGridCols}×
+          </button>
           {photos.length > 0 && (
             <button
               type="button"
@@ -183,7 +198,7 @@ export function BatchView() {
                   [
                     { id: 'fav', label: '★ Избранное' },
                     { id: 'custom', label: 'Мои' },
-                    { id: 'all', label: 'Все (84)' },
+                    { id: 'all', label: `Все (${allPresets.length})` },
                   ] as const
                 ).map((s) => (
                   <button
@@ -222,23 +237,26 @@ export function BatchView() {
               ))}
             </div>
 
-            <input
-              type="range"
+            <MonoSlider
               min={0}
               max={100}
               value={intensity}
-              onChange={(e) => {
-                const v = Number(e.target.value);
+              onChange={(v) => {
                 setIntensity(v);
                 applyPresetToBatch(effectiveSelected, batchPresetId, v);
               }}
-              className="mono-range"
+              ariaLabel="Интенсивность пакетного фильтра"
             />
           </div>
 
           {/* Photo Grid */}
           <div className="flex-1 overflow-y-auto no-scrollbar p-2.5">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div
+              className="grid gap-2"
+              style={{
+                gridTemplateColumns: `repeat(${settings.batchGridCols}, minmax(0, 1fr))`,
+              }}
+            >
               {photos.map((ph) => (
                 <BatchThumb
                   key={ph.id}

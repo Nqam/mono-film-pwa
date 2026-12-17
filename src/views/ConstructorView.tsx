@@ -3,6 +3,7 @@ import { BarChart3, Check, FileCode2, RotateCcw, Save } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
+import { MonoSlider } from '../components/MonoSlider';
 import { ToneCurveEditor } from '../components/ToneCurveEditor';
 import { parseCubeLut } from '../engine/cubeParser';
 import type { FilterParams, HSLBandKey } from '../types/filter';
@@ -62,13 +63,12 @@ function SliderRow({
         </button>
         <span className="font-mono text-[10px] mono-muted">{value}</span>
       </div>
-      <input
-        type="range"
+      <MonoSlider
         min={min}
         max={max}
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="mono-range"
+        onChange={onChange}
+        ariaLabel={label}
       />
     </div>
   );

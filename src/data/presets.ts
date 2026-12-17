@@ -419,4 +419,34 @@ export const BUILTIN_PRESETS: Preset[] = [
   p('neg', 'NEG', 'Film Negative', 'unusual', '#fb923c', 'Прямая инверсия в цветной плёночный негатив', {
     invert: true, contrast: 12, grain: 14,
   }),
+
+  // ================= FUJIFILM PARTIAL COLOR RAINBOW (7) =================
+  p('pc-r', 'PC-R', 'Partial Red', 'unusual', '#ef4444', 'Fujifilm Partial Color: Ч/Б снимок с сохранением красного', {
+    contrast: 20, clarity: 10, grain: 10,
+    partialColor: { hue: 0, range: 24, satBoost: 0.32 },
+  }),
+  p('pc-o', 'PC-O', 'Partial Orange', 'unusual', '#f97316', 'Fujifilm Partial Color: Ч/Б снимок с сохранением оранжевого', {
+    contrast: 18, clarity: 10, grain: 10,
+    partialColor: { hue: 28, range: 22, satBoost: 0.30 },
+  }),
+  p('pc-y', 'PC-Y', 'Partial Yellow', 'unusual', '#eab308', 'Fujifilm Partial Color: Ч/Б снимок с сохранением жёлтого', {
+    contrast: 18, clarity: 10, grain: 10,
+    partialColor: { hue: 54, range: 22, satBoost: 0.32 },
+  }),
+  p('pc-g', 'PC-G', 'Partial Green', 'unusual', '#22c55e', 'Fujifilm Partial Color: Ч/Б снимок с сохранением зелёного', {
+    contrast: 18, clarity: 10, grain: 10,
+    partialColor: { hue: 125, range: 38, satBoost: 0.28 },
+  }),
+  p('pc-c', 'PC-C', 'Partial Cyan', 'unusual', '#06b6d4', 'Fujifilm Partial Color: Ч/Б снимок с сохранением бирюзового', {
+    contrast: 18, clarity: 10, grain: 10,
+    partialColor: { hue: 185, range: 26, satBoost: 0.30 },
+  }),
+  p('pc-b', 'PC-B', 'Partial Blue', 'unusual', '#3b82f6', 'Fujifilm Partial Color: Ч/Б снимок с сохранением синего', {
+    contrast: 20, clarity: 10, grain: 10,
+    partialColor: { hue: 228, range: 30, satBoost: 0.32 },
+  }),
+  p('pc-v', 'PC-V', 'Partial Violet', 'unusual', '#a855f7', 'Fujifilm Partial Color: Ч/Б снимок с сохранением фиолетового', {
+    contrast: 18, clarity: 10, grain: 10,
+    partialColor: { hue: 288, range: 34, satBoost: 0.32 },
+  }),
 ];

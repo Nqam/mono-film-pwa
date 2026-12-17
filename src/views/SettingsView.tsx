@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Download, RefreshCw, Smartphone, Upload } from 'lucide-react';
+import { Download, ExternalLink, Github, RefreshCw, Smartphone, Upload } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { checkAndApplyPwaUpdate } from '../utils/pwaUpdater';
 import { webglRenderer } from '../engine/webglRenderer';
@@ -67,6 +67,26 @@ export function SettingsView({ hasPendingUpdate }: { hasPendingUpdate: boolean }
             <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
             {checking ? 'Проверка…' : 'Обновить версию с GitHub'}
           </button>
+          <div className="pt-1 border-t mono-border flex items-center justify-between gap-2 text-[11px]">
+            <a
+              href="https://github.com/Nqam/mono-film-pwa"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 mono-muted hover:opacity-100"
+            >
+              <Github className="w-3.5 h-3.5" />
+              <span>GitHub репозиторий</span>
+              <ExternalLink className="w-3 h-3 opacity-60" />
+            </a>
+            <a
+              href="https://github.com/Nqam/mono-film-pwa/actions"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mono-muted hover:opacity-100 underline underline-offset-2"
+            >
+              Деплой / Логи
+            </a>
+          </div>
         </section>
 
         {/* Interface Customization */}
@@ -147,9 +167,9 @@ export function SettingsView({ hasPendingUpdate }: { hasPendingUpdate: boolean }
             </div>
           </div>
 
-          <div className="flex items-center justify-between">
-            <span>Сетка Студии / Фильтров</span>
-            <div className="flex items-center gap-2 font-mono text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <span>Сетки</span>
+            <div className="flex items-center gap-1.5 font-mono text-[10px]">
               <button
                 type="button"
                 onClick={() =>
@@ -173,6 +193,18 @@ export function SettingsView({ hasPendingUpdate }: { hasPendingUpdate: boolean }
                 className="px-2 py-1 rounded border mono-border"
               >
                 Фильтры: {settings.filterGridCols}×
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({
+                    batchGridCols:
+                      settings.batchGridCols === 2 ? 3 : settings.batchGridCols === 3 ? 4 : 2,
+                  })
+                }
+                className="px-2 py-1 rounded border mono-border"
+              >
+                Пакет: {settings.batchGridCols}×
               </button>
             </div>
           </div>

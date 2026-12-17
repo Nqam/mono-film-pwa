@@ -139,7 +139,7 @@ export function ConstructorView() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top px-3 pb-2 pt-2 border-b mono-border flex items-center justify-between gap-2 shrink-0">
+      <header className="safe-top safe-x pb-2.5 border-b mono-border flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold uppercase tracking-wider">Конструктор</span>
           {basePreset && basePreset.id !== 'orig' && (
@@ -177,7 +177,7 @@ export function ConstructorView() {
       </header>
 
       {/* Live Preview + RGB Histogram */}
-      <div className="relative px-3 py-2 flex items-center justify-center shrink-0 h-[34vh] min-h-[195px] max-h-[300px]">
+      <div className="relative px-3 py-2 flex items-center justify-center shrink-0 h-[32%] min-h-[135px] max-h-[280px]">
         <LiveCanvas
           photoId={activePhoto.id}
           source={activePhoto.previewSource}
@@ -422,7 +422,7 @@ export function ConstructorView() {
 
       {/* Save Custom Preset Modal */}
       {saveOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 safe-top safe-bottom">
           <div className="w-full max-w-sm rounded-2xl border mono-border mono-surface p-4 space-y-3">
             <h2 className="text-sm font-semibold">Сохранить как свой пресет</h2>
             <div className="grid grid-cols-3 gap-2">

@@ -35,7 +35,7 @@ export function BottomNav({ hasUpdate }: { hasUpdate?: boolean }) {
   return (
     <nav
       aria-label="Основная навигация"
-      className="grid grid-cols-5 border-t mono-border mono-surface pt-1.5 px-2 safe-bottom shrink-0 select-none"
+      className="grid grid-cols-5 border-t mono-border mono-surface pt-2 safe-x safe-bottom shrink-0 mt-auto select-none"
     >
       {TABS.map((t) => {
         const active =

@@ -43,7 +43,7 @@ export function SettingsView({ hasPendingUpdate }: { hasPendingUpdate: boolean }
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top px-4 pb-2.5 pt-2 border-b mono-border shrink-0">
+      <header className="safe-top safe-x pb-2.5 border-b mono-border shrink-0">
         <span className="text-xs font-semibold uppercase tracking-wider">Настройки и PWA</span>
       </header>
 

@@ -130,7 +130,7 @@ export function BatchView() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top px-3 pb-2 pt-2 border-b mono-border flex items-center justify-between shrink-0">
+      <header className="safe-top safe-x pb-2.5 border-b mono-border flex items-center justify-between shrink-0">
         <span className="text-xs font-semibold uppercase tracking-wider">Пакетная обработка</span>
         <div className="flex items-center gap-2">
           <button

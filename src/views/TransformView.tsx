@@ -169,7 +169,7 @@ export function TransformView() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top px-3 pb-2 pt-2 border-b mono-border flex items-center justify-between shrink-0">
+      <header className="safe-top safe-x pb-2.5 border-b mono-border flex items-center justify-between shrink-0">
         <button
           type="button"
           onClick={() => setActiveTab('filters')}
@@ -192,7 +192,7 @@ export function TransformView() {
       {/* Preview Area with Drag Support for Text */}
       <div
         ref={previewWrapRef}
-        className="relative px-4 py-2 flex items-center justify-center shrink-0 h-[36vh] min-h-[210px] max-h-[320px] touch-none"
+        className="relative px-4 py-2 flex items-center justify-center shrink-0 h-[34%] min-h-[140px] max-h-[300px] touch-none"
         onPointerMove={handleDragText}
         onPointerUp={() => {
           draggingLayerRef.current = null;

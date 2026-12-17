@@ -96,7 +96,7 @@ export function StudioView() {
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <header className="safe-top px-4 pb-2.5 pt-2 border-b mono-border flex items-center justify-between shrink-0">
+      <header className="safe-top safe-x pb-2.5 border-b mono-border flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2">
           <span className="text-sm font-bold tracking-[0.26em]">MONO</span>
           {photos.length > 0 && (

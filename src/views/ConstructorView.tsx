@@ -72,25 +72,15 @@ function SliderRow({
           {dot && <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: dot }} />}
           <span>{label}</span>
         </button>
-        <div className="flex items-center gap-1.5">
-          {value !== defaultVal && (
-            <button
-              type="button"
-              onClick={onReset}
-              aria-label={`Сбросить ${label}`}
-              className="text-[10px] px-1 rounded mono-surface-2 mono-muted hover:opacity-100"
-            >
-              ↺
-            </button>
-          )}
-          <span className="font-mono text-[10px] mono-muted min-w-[24px] text-right">{value}</span>
-        </div>
+        <span className="font-mono text-[10px] mono-muted min-w-[24px] text-right">{value}</span>
       </div>
       <MonoSlider
         min={min}
         max={max}
         value={value}
+        defaultValue={defaultVal}
         onChange={onChange}
+        onReset={onReset}
         ariaLabel={label}
       />
     </div>
@@ -313,7 +303,7 @@ export function ConstructorView() {
       </div>
 
       {/* Tool Controls */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 pb-6 space-y-3">
+      <div className="flex-1 overflow-y-auto no-scrollbar px-5 py-3 pb-6 space-y-3">
         {section === 'light' && (
           <>
             <SliderRow label="Экспозиция" value={params.exposure} min={-100} max={100} dot="#facc15" onChange={(v) => setNum('exposure', v)} onReset={() => setNum('exposure', 0)} />

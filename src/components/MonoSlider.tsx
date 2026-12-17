@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { RotateCcw } from 'lucide-react';
 
 interface MonoSliderProps {
   value: number;
@@ -6,6 +7,9 @@ interface MonoSliderProps {
   max: number;
   step?: number;
   onChange: (val: number) => void;
+  defaultValue?: number;
+  onReset?: () => void;
+  onDragStateChange?: (dragging: boolean) => void;
   ariaLabel?: string;
   className?: string;
   /** When true (default), vertical swipes pass through for list scrolling. Set false on standalone bars. */
@@ -13,9 +17,7 @@ interface MonoSliderProps {
 }
 
 /**
- * Touch-safe directional slider:
- * - When `scrollSafe` is false (e.g. Filter/Batch intensity bar), touch responds immediately 1:1 with zero deadzone.
- * - When `scrollSafe` is true (e.g. Lab/Transform scrollable lists), vertical swipes pass through smoothly.
+ * Touch-safe directional slider with edge-gesture inset and optional 1-tap reset button.
  */
 export function MonoSlider({
   value,
@@ -23,13 +25,16 @@ export function MonoSlider({
   max,
   step = 1,
   onChange,
+  defaultValue,
+  onReset,
+  onDragStateChange,
   ariaLabel,
   className = '',
   scrollSafe = true,
 }: MonoSliderProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const propsRef = useRef({ value, min, max, step, onChange, scrollSafe });
-  propsRef.current = { value, min, max, step, onChange, scrollSafe };
+  const propsRef = useRef({ value, min, max, step, onChange, scrollSafe, onDragStateChange });
+  propsRef.current = { value, min, max, step, onChange, scrollSafe, onDragStateChange };
 
   const computeValueFromClientX = (clientX: number): number => {
     const el = trackRef.current;
@@ -60,6 +65,7 @@ export function MonoSlider({
       if (!propsRef.current.scrollSafe) {
         e.preventDefault();
         axis = 'x';
+        propsRef.current.onDragStateChange?.(true);
         propsRef.current.onChange(computeValueFromClientX(t.clientX));
         return;
       }
@@ -99,6 +105,7 @@ export function MonoSlider({
       if (Math.abs(dx) > horizThresh && Math.abs(dx) >= Math.abs(dy)) {
         axis = 'x';
         e.preventDefault();
+        propsRef.current.onDragStateChange?.(true);
         propsRef.current.onChange(computeValueFromClientX(t.clientX));
       }
     };
@@ -106,11 +113,15 @@ export function MonoSlider({
     const onTouchEnd = (e: TouchEvent) => {
       if (!propsRef.current.scrollSafe) {
         axis = null;
+        propsRef.current.onDragStateChange?.(false);
         return;
       }
       const dt = Date.now() - startTime;
       if (axis === null && maxDist < 5 && dt < 220 && e.changedTouches.length > 0) {
         propsRef.current.onChange(computeValueFromClientX(e.changedTouches[0].clientX));
+      }
+      if (axis === 'x') {
+        propsRef.current.onDragStateChange?.(false);
       }
       axis = null;
     };
@@ -118,22 +129,26 @@ export function MonoSlider({
     el.addEventListener('touchstart', onTouchStart, { passive: false });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
     return () => {
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
     };
   }, []);
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    onDragStateChange?.(true);
     onChange(computeValueFromClientX(e.clientX));
 
     const onMouseMove = (mv: MouseEvent) => {
       propsRef.current.onChange(computeValueFromClientX(mv.clientX));
     };
     const onMouseUp = () => {
+      propsRef.current.onDragStateChange?.(false);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
     };
@@ -143,46 +158,66 @@ export function MonoSlider({
 
   const pct =
     max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+  const isModified = defaultValue !== undefined ? value !== defaultValue : true;
 
   return (
-    <div
-      ref={trackRef}
-      role="slider"
-      tabIndex={0}
-      aria-label={ariaLabel}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuenow={value}
-      onMouseDown={handleMouseDown}
-      onKeyDown={(e) => {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
-          e.preventDefault();
-          onChange(Math.max(min, value - step));
-        } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          onChange(Math.min(max, value + step));
-        }
-      }}
-      style={{ touchAction: scrollSafe ? 'pan-y' : 'none' }}
-      className={`relative ${
-        scrollSafe ? 'h-9' : 'h-10'
-      } flex items-center select-none cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-amber-400 rounded ${className}`}
-    >
-      <div className="w-full h-[2px] rounded-full mono-border bg-[var(--mono-border)] relative">
+    <div className={`flex items-center gap-2 ${className}`}>
+      {/* Edge-safe horizontal inset keeps 0%/100% thumb away from Android back-swipe edge */}
+      <div className="flex-1 px-2.5">
         <div
-          className="h-full rounded-full opacity-75"
-          style={{ width: `${pct}%`, backgroundColor: 'var(--mono-fg)' }}
-        />
+          ref={trackRef}
+          role="slider"
+          tabIndex={0}
+          aria-label={ariaLabel}
+          aria-valuemin={min}
+          aria-valuemax={max}
+          aria-valuenow={value}
+          onMouseDown={handleMouseDown}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+              e.preventDefault();
+              onChange(Math.max(min, value - step));
+            } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              onChange(Math.min(max, value + step));
+            }
+          }}
+          style={{ touchAction: scrollSafe ? 'pan-y' : 'none' }}
+          className={`relative ${
+            scrollSafe ? 'h-9' : 'h-10'
+          } flex items-center select-none cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-amber-400 rounded`}
+        >
+          <div className="w-full h-[2px] rounded-full mono-border bg-[var(--mono-border)] relative">
+            <div
+              className="h-full rounded-full opacity-75"
+              style={{ width: `${pct}%`, backgroundColor: 'var(--mono-fg)' }}
+            />
+          </div>
+          <div
+            className="absolute w-[18px] h-[18px] rounded-full -translate-x-1/2 pointer-events-none"
+            style={{
+              left: `${pct}%`,
+              backgroundColor: 'var(--mono-fg)',
+              border: '2px solid var(--mono-bg)',
+              boxShadow: '0 0 0 1px var(--mono-fg)',
+            }}
+          />
+        </div>
       </div>
-      <div
-        className="absolute w-[18px] h-[18px] rounded-full -translate-x-1/2 pointer-events-none"
-        style={{
-          left: `${pct}%`,
-          backgroundColor: 'var(--mono-fg)',
-          border: '2px solid var(--mono-bg)',
-          boxShadow: '0 0 0 1px var(--mono-fg)',
-        }}
-      />
+
+      {onReset && (
+        <button
+          type="button"
+          onClick={onReset}
+          aria-label={`Сбросить ${ariaLabel ?? 'значение'}`}
+          title="Сбросить"
+          className={`w-7 h-7 rounded-md border mono-border flex items-center justify-center shrink-0 transition-opacity ${
+            isModified ? 'opacity-100' : 'opacity-30'
+          }`}
+        >
+          <RotateCcw className="w-3 h-3" />
+        </button>
+      )}
     </div>
   );
 }

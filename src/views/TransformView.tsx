@@ -72,6 +72,8 @@ export function TransformView() {
 
   const [subTab, setSubTab] = useState<SubTab>('crop');
   const [activeLayerId, setActiveLayerId] = useState<string | null>(null);
+  const [isStraightening, setIsStraightening] = useState(false);
+  const [showGrid, setShowGrid] = useState(false);
   const [saving, setSaving] = useState(false);
   const previewWrapRef = useRef<HTMLDivElement | null>(null);
   const draggingLayerRef = useRef<string | null>(null);
@@ -236,6 +238,55 @@ export function TransformView() {
           enableBeforeAfter={subTab !== 'text'}
         />
 
+        {/* Horizontal & Vertical Horizon Alignment Grid */}
+        {subTab === 'crop' && (isStraightening || tr.straighten !== 0 || showGrid) && (() => {
+          const wrapRect = previewWrapRef.current?.getBoundingClientRect();
+          const canvasRect = previewWrapRef.current?.querySelector('canvas')?.getBoundingClientRect();
+          const styleObj: React.CSSProperties =
+            wrapRect && canvasRect && canvasRect.width > 0
+              ? {
+                  left: `${canvasRect.left - wrapRect.left}px`,
+                  top: `${canvasRect.top - wrapRect.top}px`,
+                  width: `${canvasRect.width}px`,
+                  height: `${canvasRect.height}px`,
+                }
+              : { inset: '8px 16px' };
+          const level = tr.straighten === 0;
+          return (
+            <div style={styleObj} className="absolute pointer-events-none overflow-hidden">
+              {/* 6x6 architectural grid */}
+              {[16.66, 33.33, 66.66, 83.33].map((pct) => (
+                <div key={`h-${pct}`}>
+                  <div
+                    style={{ top: `${pct}%` }}
+                    className="absolute inset-x-0 h-[1px] bg-white/30 shadow-[0_0_1px_rgba(0,0,0,0.7)]"
+                  />
+                  <div
+                    style={{ left: `${pct}%` }}
+                    className="absolute inset-y-0 w-[1px] bg-white/30 shadow-[0_0_1px_rgba(0,0,0,0.7)]"
+                  />
+                </div>
+              ))}
+              {/* Center Horizon & Vertical Plumb */}
+              <div
+                className={`absolute inset-x-0 top-1/2 -translate-y-1/2 h-[1.5px] shadow-[0_0_2px_rgba(0,0,0,0.85)] ${
+                  level ? 'bg-emerald-400' : 'bg-amber-300'
+                }`}
+              />
+              <div
+                className={`absolute inset-y-0 left-1/2 -translate-x-1/2 w-[1.5px] shadow-[0_0_2px_rgba(0,0,0,0.85)] ${
+                  level ? 'bg-emerald-400' : 'bg-amber-300'
+                }`}
+              />
+              {isStraightening && (
+                <span className="absolute top-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-black/75 text-white text-[10px] font-mono border border-white/20">
+                  {tr.straighten > 0 ? `+${tr.straighten}°` : `${tr.straighten}°`}
+                </span>
+              )}
+            </div>
+          );
+        })()}
+
         {subTab === 'text' && activeLayer && (() => {
           const wrapRect = previewWrapRef.current?.getBoundingClientRect();
           const canvasRect = previewWrapRef.current?.querySelector('canvas')?.getBoundingClientRect();
@@ -291,7 +342,7 @@ export function TransformView() {
       </div>
 
       {/* Controls */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3 pb-6 space-y-3">
+      <div className="flex-1 overflow-y-auto no-scrollbar px-5 py-3 pb-6 space-y-3">
         {subTab === 'crop' && (
           <>
             <div className="flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
@@ -364,17 +415,33 @@ export function TransformView() {
             </div>
 
             <div className="space-y-1">
-              <div className="flex justify-between text-[11px]">
-                <span>Выравнивание горизонта</span>
+              <div className="flex justify-between text-[11px] items-center">
+                <div className="flex items-center gap-2">
+                  <span>Выравнивание горизонта</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowGrid(!showGrid)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                      showGrid ? 'mono-inv font-semibold border-transparent' : 'mono-border mono-muted'
+                    }`}
+                  >
+                    Сетка
+                  </button>
+                </div>
                 <span className="font-mono mono-muted">{tr.straighten}°</span>
               </div>
               <MonoSlider
                 min={-45}
                 max={45}
                 value={tr.straighten}
+                defaultValue={0}
                 onChange={(v) =>
                   updateActiveTransform((prev) => ({ ...prev, straighten: v }))
                 }
+                onReset={() =>
+                  updateActiveTransform((prev) => ({ ...prev, straighten: 0 }))
+                }
+                onDragStateChange={setIsStraightening}
                 ariaLabel="Выравнивание горизонта"
               />
             </div>
@@ -409,6 +476,7 @@ export function TransformView() {
                 min={100}
                 max={250}
                 value={Math.round((1 / Math.max(0.4, Math.max(tr.crop.w, tr.crop.h))) * 100)}
+                defaultValue={100}
                 onChange={(zoomPct) => {
                   const factor = 100 / zoomPct;
                   const ratioObj = RATIOS.find((r) => r.id === tr.aspectRatio);
@@ -439,6 +507,10 @@ export function TransformView() {
                     },
                   }));
                 }}
+                onReset={() => {
+                  const ratioObj = RATIOS.find((r) => r.id === tr.aspectRatio);
+                  applyAspectRatio(tr.aspectRatio, ratioObj?.ratio ?? null);
+                }}
                 ariaLabel="Масштаб обрезки"
               />
             </div>
@@ -448,15 +520,22 @@ export function TransformView() {
                 <div className="flex justify-between text-[11px] mono-muted">
                   <span>Сдвиг области (X / Y)</span>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
                   <MonoSlider
                     min={0}
                     max={Math.max(1, Math.round((1 - tr.crop.w) * 100))}
                     value={Math.round(tr.crop.x * 100)}
+                    defaultValue={Math.round(((1 - tr.crop.w) / 2) * 100)}
                     onChange={(v) =>
                       updateActiveTransform((prev) => ({
                         ...prev,
                         crop: { ...prev.crop, x: Math.min(1 - prev.crop.w, v / 100) },
+                      }))
+                    }
+                    onReset={() =>
+                      updateActiveTransform((prev) => ({
+                        ...prev,
+                        crop: { ...prev.crop, x: (1 - prev.crop.w) / 2 },
                       }))
                     }
                     ariaLabel="Сдвиг кадра X"
@@ -465,10 +544,17 @@ export function TransformView() {
                     min={0}
                     max={Math.max(1, Math.round((1 - tr.crop.h) * 100))}
                     value={Math.round(tr.crop.y * 100)}
+                    defaultValue={Math.round(((1 - tr.crop.h) / 2) * 100)}
                     onChange={(v) =>
                       updateActiveTransform((prev) => ({
                         ...prev,
                         crop: { ...prev.crop, y: Math.min(1 - prev.crop.h, v / 100) },
+                      }))
+                    }
+                    onReset={() =>
+                      updateActiveTransform((prev) => ({
+                        ...prev,
+                        crop: { ...prev.crop, y: (1 - prev.crop.h) / 2 },
                       }))
                     }
                     ariaLabel="Сдвиг кадра Y"
@@ -508,10 +594,17 @@ export function TransformView() {
                 min={1}
                 max={24}
                 value={tr.border.size}
+                defaultValue={6}
                 onChange={(v) =>
                   updateActiveTransform((prev) => ({
                     ...prev,
                     border: { ...prev.border, enabled: true, size: v },
+                  }))
+                }
+                onReset={() =>
+                  updateActiveTransform((prev) => ({
+                    ...prev,
+                    border: { ...prev.border, size: 6 },
                   }))
                 }
                 ariaLabel="Толщина рамки"
@@ -671,7 +764,7 @@ export function TransformView() {
                   ))}
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2">
                   <div className="space-y-0.5">
                     <div className="flex justify-between text-[10px] mono-muted">
                       <span>Размер</span>
@@ -681,7 +774,9 @@ export function TransformView() {
                       min={10}
                       max={72}
                       value={activeLayer.fontSize}
+                      defaultValue={22}
                       onChange={(v) => updateLayer(activeLayer.id, { fontSize: v })}
+                      onReset={() => updateLayer(activeLayer.id, { fontSize: 22 })}
                       ariaLabel="Размер текста"
                     />
                   </div>
@@ -694,13 +789,12 @@ export function TransformView() {
                       min={15}
                       max={100}
                       value={Math.round(activeLayer.opacity * 100)}
+                      defaultValue={92}
                       onChange={(v) => updateLayer(activeLayer.id, { opacity: v / 100 })}
+                      onReset={() => updateLayer(activeLayer.id, { opacity: 0.92 })}
                       ariaLabel="Прозрачность текста"
                     />
                   </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 items-center">
                   <div className="space-y-0.5">
                     <div className="flex justify-between text-[10px] mono-muted">
                       <span>Интервал букв</span>
@@ -710,31 +804,36 @@ export function TransformView() {
                       min={-2}
                       max={16}
                       value={activeLayer.letterSpacing}
+                      defaultValue={4}
                       onChange={(v) => updateLayer(activeLayer.id, { letterSpacing: v })}
+                      onReset={() => updateLayer(activeLayer.id, { letterSpacing: 4 })}
                       ariaLabel="Интервал букв"
                     />
                   </div>
-                  <div className="flex items-center justify-end gap-1 pt-2">
-                    {(
-                      [
-                        { id: 'left', label: 'L' },
-                        { id: 'center', label: 'C' },
-                        { id: 'right', label: 'R' },
-                      ] as const
-                    ).map((al) => (
-                      <button
-                        key={al.id}
-                        type="button"
-                        onClick={() => updateLayer(activeLayer.id, { align: al.id })}
-                        className={`px-2 py-1 rounded text-[10px] font-mono border ${
-                          activeLayer.align === al.id
-                            ? 'mono-inv font-semibold border-transparent'
-                            : 'mono-border mono-muted'
-                        }`}
-                      >
-                        {al.label}
-                      </button>
-                    ))}
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[10px] mono-muted">Выравнивание</span>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { id: 'left', label: 'L' },
+                          { id: 'center', label: 'C' },
+                          { id: 'right', label: 'R' },
+                        ] as const
+                      ).map((al) => (
+                        <button
+                          key={al.id}
+                          type="button"
+                          onClick={() => updateLayer(activeLayer.id, { align: al.id })}
+                          className={`px-2 py-1 rounded text-[10px] font-mono border ${
+                            activeLayer.align === al.id
+                              ? 'mono-inv font-semibold border-transparent'
+                              : 'mono-border mono-muted'
+                          }`}
+                        >
+                          {al.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 

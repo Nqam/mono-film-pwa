@@ -21,8 +21,10 @@ export function App() {
   const [hasUpdate, setHasUpdate] = useState(false);
   const [remoteVer, setRemoteVer] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [exitToast, setExitToast] = useState(false);
   const checkingRef = useRef(false);
   const remoteVerRef = useRef<string | null>(null);
+  const lastBackAtRef = useRef(0);
 
   useEffect(() => {
     void hydrate();
@@ -70,6 +72,42 @@ export function App() {
       window.removeEventListener('pageshow', onPageShow);
     };
   }, [hydrate]);
+
+  // Guard against accidental Android back-swipe closing the PWA
+  useEffect(() => {
+    window.history.pushState({ monoGuard: true }, '', window.location.href);
+    let toastTimer: number | null = null;
+
+    const onPopState = () => {
+      const curTab = useAppStore.getState().activeTab;
+      if (curTab === 'transform' || curTab === 'lab') {
+        useAppStore.getState().setActiveTab('filters');
+        window.history.pushState({ monoGuard: true }, '', window.location.href);
+        return;
+      }
+      if (curTab === 'filters' || curTab === 'batch' || curTab === 'settings') {
+        useAppStore.getState().setActiveTab('studio');
+        window.history.pushState({ monoGuard: true }, '', window.location.href);
+        return;
+      }
+
+      const now = Date.now();
+      if (now - lastBackAtRef.current < 1800) {
+        return;
+      }
+      lastBackAtRef.current = now;
+      window.history.pushState({ monoGuard: true }, '', window.location.href);
+      setExitToast(true);
+      if (toastTimer !== null) window.clearTimeout(toastTimer);
+      toastTimer = window.setTimeout(() => setExitToast(false), 1800);
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      if (toastTimer !== null) window.clearTimeout(toastTimer);
+    };
+  }, []);
 
   // Sync theme, font, accent, and <meta name="theme-color">
   useEffect(() => {
@@ -149,6 +187,14 @@ export function App() {
         )}
       </main>
       <BottomNav hasUpdate={hasUpdate} />
+      {exitToast && (
+        <div
+          style={{ bottom: 'calc(68px + env(safe-area-inset-bottom, 0px))' }}
+          className="absolute left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-black/85 text-white text-[11px] border border-white/15 shadow-lg whitespace-nowrap pointer-events-none"
+        >
+          Смахните ещё раз, чтобы выйти
+        </div>
+      )}
     </div>
   );
 }

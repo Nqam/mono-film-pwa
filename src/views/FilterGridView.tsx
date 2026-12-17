@@ -1,5 +1,16 @@
-import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Crop, Download, Pencil, Search, Star, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Crop,
+  Download,
+  Pencil,
+  Search,
+  Star,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
@@ -43,9 +54,16 @@ export function FilterGridView() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
   const [saving, setSaving] = useState(false);
 
   const activePhoto = photos.find((p) => p.id === activePhotoId) ?? photos[0] ?? null;
+
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [activePhoto?.id]);
   const allPresets = useMemo(() => [...customPresets, ...BUILTIN_PRESETS], [customPresets]);
 
   const filteredPresets = useMemo(() => {
@@ -208,7 +226,7 @@ export function FilterGridView() {
 
       {/* Main Live Preview (collapsible) */}
       {!previewCollapsed && (
-        <div className="relative px-3 py-2 flex items-center justify-center shrink-0 h-[34%] min-h-[140px] max-h-[320px]">
+        <div className="relative px-3 py-2 flex items-center justify-center shrink-0 h-[34%] min-h-[140px] max-h-[320px] overflow-hidden">
           <LiveCanvas
             photoId={activePhoto.id}
             source={activePhoto.previewSource}
@@ -216,7 +234,55 @@ export function FilterGridView() {
             intensity={activePhoto.intensity}
             transform={activePhoto.transform}
             lut={activeLut}
+            zoom={zoom}
+            pan={pan}
+            onZoomPanChange={(z, p) => {
+              setZoom(z);
+              setPan(p);
+            }}
           />
+
+          {/* Zoom Controls + Reset Zoom (bottom-left) */}
+          <div className="absolute bottom-2.5 left-3 flex items-center gap-1 rounded-full bg-black/75 backdrop-blur border border-white/15 px-1.5 py-1 text-white">
+            <button
+              type="button"
+              aria-label="Уменьшить масштаб"
+              disabled={zoom <= 1}
+              onClick={() => {
+                const next = Math.max(1, Number((zoom - 0.5).toFixed(1)));
+                setZoom(next);
+                if (next <= 1.01) setPan({ x: 0, y: 0 });
+              }}
+              className="p-1 rounded-full disabled:opacity-35 hover:bg-white/10"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Сбросить масштаб"
+              title="Сбросить масштаб (1×)"
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono transition ${
+                zoom > 1.02
+                  ? 'bg-amber-400 text-black font-semibold'
+                  : 'text-white/80'
+              }`}
+            >
+              {zoom > 1.02 ? `${zoom.toFixed(1)}× ✕` : '1.0×'}
+            </button>
+            <button
+              type="button"
+              aria-label="Увеличить масштаб"
+              disabled={zoom >= 5}
+              onClick={() => setZoom(Math.min(5, Number((zoom + 0.5).toFixed(1))))}
+              className="p-1 rounded-full disabled:opacity-35 hover:bg-white/10"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
           {/* Floating Quick Actions */}
           <div className="absolute right-4 bottom-3 flex flex-col gap-1.5">
@@ -245,14 +311,16 @@ export function FilterGridView() {
       )}
 
       {/* Intensity Slider + Collapse Preview Toggle */}
-      <div className="px-3 pb-1.5 pt-1 flex items-center gap-2.5 shrink-0">
+      <div className="px-4 pb-1.5 pt-1 flex items-center gap-2 shrink-0">
         <span className="text-[10px] uppercase tracking-wider mono-muted">Сила</span>
         <div className="flex-1">
           <MonoSlider
             min={0}
             max={100}
             value={activePhoto.intensity}
+            defaultValue={100}
             onChange={(v) => setPhotoIntensity(activePhoto.id, v)}
+            onReset={() => setPhotoIntensity(activePhoto.id, 100)}
             ariaLabel="Сила фильтра"
             scrollSafe={false}
           />

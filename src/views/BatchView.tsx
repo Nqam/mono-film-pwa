@@ -210,7 +210,7 @@ export function BatchView() {
       ) : (
         <>
           {/* Preset Strip */}
-          <div className="px-3 py-2 border-b mono-border space-y-2 shrink-0 mono-surface">
+          <div className="px-4 py-2 border-b mono-border space-y-2 shrink-0 mono-surface">
             <div className="flex items-center justify-between text-[10px]">
               <div className="flex gap-1.5">
                 {(
@@ -260,9 +260,14 @@ export function BatchView() {
               min={0}
               max={100}
               value={intensity}
+              defaultValue={100}
               onChange={(v) => {
                 setIntensity(v);
                 applyPresetToBatch(effectiveSelected, batchPresetId, v);
+              }}
+              onReset={() => {
+                setIntensity(100);
+                applyPresetToBatch(effectiveSelected, batchPresetId, 100);
               }}
               ariaLabel="Интенсивность пакетного фильтра"
               scrollSafe={false}

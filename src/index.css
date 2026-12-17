@@ -65,6 +65,7 @@ body,
   height: 100%;
   background-color: var(--mono-surface);
   color: var(--mono-fg);
+  overscroll-behavior-x: none;
   overscroll-behavior-y: contain;
   -webkit-tap-highlight-color: transparent;
   -webkit-font-smoothing: antialiased;

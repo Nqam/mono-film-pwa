@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, Check, FileCode2, RotateCcw, Save, ZoomIn, ZoomOut } from 'lucide-react';
+import { BarChart3, Check, FileCode2, Maximize2, RotateCcw, Save, ZoomIn, ZoomOut } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
+import { FullscreenPreviewModal } from '../components/FullscreenPreviewModal';
 import { MonoSlider } from '../components/MonoSlider';
 import { SplitHandle } from '../components/SplitHandle';
 import { ToneCurveEditor } from '../components/ToneCurveEditor';
@@ -108,6 +109,7 @@ export function ConstructorView() {
   const [hist, setHist] = useState<{ r: number[]; g: number[]; b: number[] } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [previewRatio, setPreviewRatio] = useState(settings.labPreviewRatio ?? 36);
   const [saveOpen, setSaveOpen] = useState(false);
   const [presetCode, setPresetCode] = useState('MY1');
@@ -230,6 +232,17 @@ export function ConstructorView() {
           }}
           onHistogram={showHist ? setHist : undefined}
         />
+
+        {/* Fullscreen Button (top-left) */}
+        <button
+          type="button"
+          onClick={() => setFullscreenOpen(true)}
+          title="На весь экран"
+          aria-label="Открыть фото на весь экран"
+          className="absolute top-3 left-3 w-8 h-8 rounded-full bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center text-white"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+        </button>
 
         {showHist && hist && (
           <div className="absolute top-3 right-4 w-24 h-10 rounded-md bg-black/75 border border-white/15 p-1 flex items-end gap-[1px] pointer-events-none">
@@ -588,6 +601,17 @@ export function ConstructorView() {
           </div>
         </div>
       )}
+      <FullscreenPreviewModal
+        open={fullscreenOpen}
+        onClose={() => setFullscreenOpen(false)}
+        photoId={activePhoto.id}
+        source={activePhoto.previewSource}
+        params={params}
+        intensity={activePhoto.intensity}
+        transform={activePhoto.transform}
+        lut={activeLut}
+        label={`Конструктор${basePreset && basePreset.id !== 'orig' ? ` · ${basePreset.code}` : ''}`}
+      />
     </div>
   );
 }

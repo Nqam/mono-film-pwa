@@ -3,12 +3,14 @@ import {
   Download,
   FlipHorizontal,
   FlipVertical,
+  Maximize2,
   Plus,
   RotateCw,
   Trash2,
 } from 'lucide-react';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
+import { FullscreenPreviewModal } from '../components/FullscreenPreviewModal';
 import { MonoSlider } from '../components/MonoSlider';
 import { renderPhotoToFile, saveSinglePhoto } from '../utils/exportHelper';
 import type {
@@ -74,6 +76,7 @@ export function TransformView() {
   const [activeLayerId, setActiveLayerId] = useState<string | null>(null);
   const [isStraightening, setIsStraightening] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const previewWrapRef = useRef<HTMLDivElement | null>(null);
   const draggingLayerRef = useRef<string | null>(null);
@@ -237,6 +240,17 @@ export function TransformView() {
           lut={activeLut}
           enableBeforeAfter={subTab !== 'text'}
         />
+
+        {/* Fullscreen Button (top-right) */}
+        <button
+          type="button"
+          onClick={() => setFullscreenOpen(true)}
+          title="На весь экран"
+          aria-label="Открыть фото на весь экран"
+          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center text-white"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+        </button>
 
         {/* Horizontal & Vertical Horizon Alignment Grid */}
         {subTab === 'crop' && (isStraightening || tr.straighten !== 0 || showGrid) && (() => {
@@ -870,6 +884,17 @@ export function TransformView() {
           </div>
         )}
       </div>
+      <FullscreenPreviewModal
+        open={fullscreenOpen}
+        onClose={() => setFullscreenOpen(false)}
+        photoId={activePhoto.id}
+        source={activePhoto.previewSource}
+        params={params}
+        intensity={activePhoto.intensity}
+        transform={tr}
+        lut={activeLut}
+        label="Формат и Текст"
+      />
     </div>
   );
 }

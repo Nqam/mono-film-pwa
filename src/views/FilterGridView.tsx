@@ -4,6 +4,7 @@ import {
   ChevronUp,
   Crop,
   Download,
+  Maximize2,
   Pencil,
   Search,
   Star,
@@ -14,6 +15,7 @@ import {
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
+import { FullscreenPreviewModal } from '../components/FullscreenPreviewModal';
 import { MonoSlider } from '../components/MonoSlider';
 import { SplitHandle } from '../components/SplitHandle';
 import { FilterTile } from '../components/FilterTile';
@@ -57,6 +59,7 @@ export function FilterGridView() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [previewRatio, setPreviewRatio] = useState(settings.filterPreviewRatio ?? 38);
   const [saving, setSaving] = useState(false);
   const viewRef = useRef<HTMLDivElement | null>(null);
@@ -191,6 +194,15 @@ export function FilterGridView() {
             <>
               <button
                 type="button"
+                onClick={() => setFullscreenOpen(true)}
+                title="На весь экран"
+                aria-label="Открыть фото на весь экран"
+                className="p-1.5 rounded-lg border mono-border"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => toggleFavorite(currentPreset.id)}
                 title="В избранное"
                 className="p-1.5 rounded-lg border mono-border"
@@ -294,6 +306,17 @@ export function FilterGridView() {
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
             </div>
+
+            {/* Fullscreen Button (top-right) */}
+            <button
+              type="button"
+              onClick={() => setFullscreenOpen(true)}
+              title="На весь экран"
+              aria-label="Открыть фото на весь экран"
+              className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center text-white"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
 
             {/* Floating Quick Actions */}
             <div className="absolute right-4 bottom-3 flex flex-col gap-1.5">
@@ -450,6 +473,18 @@ export function FilterGridView() {
           </div>
         )}
       </div>
+
+      <FullscreenPreviewModal
+        open={fullscreenOpen}
+        onClose={() => setFullscreenOpen(false)}
+        photoId={activePhoto.id}
+        source={activePhoto.previewSource}
+        params={effectiveParams}
+        intensity={activePhoto.intensity}
+        transform={activePhoto.transform}
+        lut={activeLut}
+        label={`${currentPreset.code} · ${currentPreset.name} · ${activePhoto.intensity}%`}
+      />
     </div>
   );
 }

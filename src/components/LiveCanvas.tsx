@@ -12,6 +12,9 @@ interface LiveCanvasProps {
   lut?: ImportedLut;
   className?: string;
   enableBeforeAfter?: boolean;
+  zoom?: number;
+  pan?: { x: number; y: number };
+  onZoomPanChange?: (nextZoom: number, nextPan: { x: number; y: number }) => void;
   onHistogram?: (hist: { r: number[]; g: number[]; b: number[] }) => void;
 }
 
@@ -24,11 +27,29 @@ export function LiveCanvas({
   lut,
   className = '',
   enableBeforeAfter = true,
+  zoom = 1,
+  pan = { x: 0, y: 0 },
+  onZoomPanChange,
   onHistogram,
 }: LiveCanvasProps) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
   const [showOriginal, setShowOriginal] = useState(false);
+
+  const zoomStateRef = useRef({ zoom, pan, onZoomPanChange, enableBeforeAfter });
+  zoomStateRef.current = { zoom, pan, onZoomPanChange, enableBeforeAfter };
+
+  const clampPan = (z: number, p: { x: number; y: number }) => {
+    if (z <= 1.02 || !wrapRef.current) return { x: 0, y: 0 };
+    const rect = wrapRef.current.getBoundingClientRect();
+    const maxX = (rect.width * (z - 1)) / 2;
+    const maxY = (rect.height * (z - 1)) / 2;
+    return {
+      x: Math.max(-maxX, Math.min(maxX, p.x)),
+      y: Math.max(-maxY, Math.min(maxY, p.y)),
+    };
+  };
 
   useEffect(() => {
     const out = canvasRef.current;
@@ -74,16 +95,175 @@ export function LiveCanvas({
     }
   }, [photoId, source, params, intensity, transform, lut, showOriginal, onHistogram]);
 
+  // Pinch-to-zoom, pan, double-tap, and smart hold-to-compare
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+
+    let holdTimer: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let startPan = { x: 0, y: 0 };
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+    let isPinching = false;
+    let isPanning = false;
+    let lastTapTime = 0;
+
+    const clearHold = () => {
+      if (holdTimer !== null) {
+        window.clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    };
+
+    const touchDist = (t1: Touch, t2: Touch) =>
+      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const onTouchStart = (e: TouchEvent) => {
+      const { zoom: z, pan: p, onZoomPanChange: cb, enableBeforeAfter: ba } = zoomStateRef.current;
+      if (e.touches.length === 2 && cb) {
+        e.preventDefault();
+        clearHold();
+        setShowOriginal(false);
+        isPinching = true;
+        isPanning = false;
+        pinchStartDist = touchDist(e.touches[0], e.touches[1]);
+        pinchStartZoom = z;
+        return;
+      }
+
+      if (e.touches.length === 1) {
+        const t = e.touches[0];
+        startX = t.clientX;
+        startY = t.clientY;
+        startPan = { ...p };
+        isPinching = false;
+        isPanning = false;
+
+        if (cb) {
+          const now = Date.now();
+          if (now - lastTapTime < 260) {
+            clearHold();
+            setShowOriginal(false);
+            const nextZ = z > 1.2 ? 1 : 2.5;
+            cb(nextZ, { x: 0, y: 0 });
+            lastTapTime = 0;
+            return;
+          }
+          lastTapTime = now;
+        }
+
+        if (ba) {
+          clearHold();
+          holdTimer = window.setTimeout(() => {
+            if (!isPinching && !isPanning) {
+              setShowOriginal(true);
+            }
+          }, 180);
+        }
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const { zoom: z, onZoomPanChange: cb } = zoomStateRef.current;
+      if (e.touches.length === 2 && isPinching && cb) {
+        e.preventDefault();
+        clearHold();
+        const dist = touchDist(e.touches[0], e.touches[1]);
+        const nextZ = Math.max(1, Math.min(5, pinchStartZoom * (dist / Math.max(1, pinchStartDist))));
+        const nextPan = nextZ <= 1.02 ? { x: 0, y: 0 } : clampPan(nextZ, zoomStateRef.current.pan);
+        cb(Number(nextZ.toFixed(2)), nextPan);
+        return;
+      }
+
+      if (e.touches.length === 1 && !isPinching) {
+        const t = e.touches[0];
+        const dx = t.clientX - startX;
+        const dy = t.clientY - startY;
+        if (Math.hypot(dx, dy) > 6) {
+          clearHold();
+          setShowOriginal(false);
+          if (z > 1.01 && cb) {
+            e.preventDefault();
+            isPanning = true;
+            cb(z, clampPan(z, { x: startPan.x + dx, y: startPan.y + dy }));
+          }
+        }
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      clearHold();
+      setShowOriginal(false);
+      if (e.touches.length < 2) isPinching = false;
+      if (e.touches.length === 0) isPanning = false;
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      clearHold();
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, []);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if (onZoomPanChange && zoom > 1.01) {
+      e.preventDefault();
+      const sx = e.clientX;
+      const sy = e.clientY;
+      const sp = { ...pan };
+      const onMove = (mv: MouseEvent) => {
+        onZoomPanChange(zoom, clampPan(zoom, { x: sp.x + (mv.clientX - sx), y: sp.y + (mv.clientY - sy) }));
+      };
+      const onUp = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+      return;
+    }
+    if (enableBeforeAfter) {
+      setShowOriginal(true);
+    }
+  };
+
   return (
     <div
-      className="relative flex items-center justify-center w-full h-full select-none"
-      onPointerDown={() => enableBeforeAfter && setShowOriginal(true)}
-      onPointerUp={() => setShowOriginal(false)}
-      onPointerLeave={() => setShowOriginal(false)}
-      onPointerCancel={() => setShowOriginal(false)}
+      ref={wrapRef}
+      style={{ touchAction: onZoomPanChange ? 'none' : undefined }}
+      className="relative flex items-center justify-center w-full h-full overflow-hidden select-none"
+      onMouseDown={handleMouseDown}
+      onMouseUp={() => setShowOriginal(false)}
+      onMouseLeave={() => setShowOriginal(false)}
+      onDoubleClick={() => {
+        if (!onZoomPanChange) return;
+        const nextZ = zoom > 1.2 ? 1 : 2.5;
+        onZoomPanChange(nextZ, { x: 0, y: 0 });
+      }}
+      onWheel={(e) => {
+        if (!onZoomPanChange) return;
+        e.preventDefault();
+        const nextZ = Math.max(1, Math.min(5, zoom - e.deltaY * 0.0025));
+        const nextP = nextZ <= 1.02 ? { x: 0, y: 0 } : clampPan(nextZ, pan);
+        onZoomPanChange(Number(nextZ.toFixed(2)), nextP);
+      }}
     >
       <canvas
         ref={canvasRef}
+        style={{
+          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+          transformOrigin: 'center center',
+          willChange: zoom > 1 ? 'transform' : undefined,
+        }}
         className={`max-w-full max-h-full object-contain rounded-sm transition-opacity ${className}`}
       />
       {enableBeforeAfter && showOriginal && (

@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { BarChart3, Check, FileCode2, RotateCcw, Save } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BarChart3, Check, FileCode2, RotateCcw, Save, ZoomIn, ZoomOut } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
@@ -90,6 +90,8 @@ export function ConstructorView() {
   const [hslBand, setHslBand] = useState<HSLBandKey>('orange');
   const [showHist, setShowHist] = useState(true);
   const [hist, setHist] = useState<{ r: number[]; g: number[]; b: number[] } | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
   const [saveOpen, setSaveOpen] = useState(false);
   const [presetCode, setPresetCode] = useState('MY1');
   const [presetName, setPresetName] = useState('Мой пресет');
@@ -98,6 +100,11 @@ export function ConstructorView() {
   const lutInputRef = useRef<HTMLInputElement | null>(null);
 
   const activePhoto = photos.find((p) => p.id === activePhotoId) ?? photos[0] ?? null;
+
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [activePhoto?.id]);
 
   if (!activePhoto) {
     return (
@@ -177,7 +184,7 @@ export function ConstructorView() {
       </header>
 
       {/* Live Preview + RGB Histogram */}
-      <div className="relative px-3 py-2 flex items-center justify-center shrink-0 h-[32%] min-h-[135px] max-h-[280px]">
+      <div className="relative px-3 py-2 flex items-center justify-center shrink-0 h-[32%] min-h-[135px] max-h-[280px] overflow-hidden">
         <LiveCanvas
           photoId={activePhoto.id}
           source={activePhoto.previewSource}
@@ -185,6 +192,12 @@ export function ConstructorView() {
           intensity={activePhoto.intensity}
           transform={activePhoto.transform}
           lut={activeLut}
+          zoom={zoom}
+          pan={pan}
+          onZoomPanChange={(z, p) => {
+            setZoom(z);
+            setPan(p);
+          }}
           onHistogram={showHist ? setHist : undefined}
         />
 
@@ -206,9 +219,52 @@ export function ConstructorView() {
             })}
           </div>
         )}
+
         <span className="absolute bottom-3 left-4 text-[9px] px-1.5 py-0.5 rounded bg-black/65 text-white/75 pointer-events-none">
-          Удерживай: До / После
+          {zoom > 1.02 ? 'Перетаскивай · 2× тап' : 'Удерживай: До / После'}
         </span>
+
+        {/* Zoom Controls + Reset Zoom */}
+        <div className="absolute bottom-2.5 right-3 flex items-center gap-1 rounded-full bg-black/75 backdrop-blur border border-white/15 px-1.5 py-1 text-white">
+          <button
+            type="button"
+            aria-label="Уменьшить масштаб"
+            disabled={zoom <= 1}
+            onClick={() => {
+              const next = Math.max(1, Number((zoom - 0.5).toFixed(1)));
+              setZoom(next);
+              if (next <= 1.01) setPan({ x: 0, y: 0 });
+            }}
+            className="p-1 rounded-full disabled:opacity-35 hover:bg-white/10"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Сбросить масштаб"
+            title="Сбросить масштаб (1×)"
+            onClick={() => {
+              setZoom(1);
+              setPan({ x: 0, y: 0 });
+            }}
+            className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono transition ${
+              zoom > 1.02
+                ? 'bg-amber-400 text-black font-semibold'
+                : 'text-white/80'
+            }`}
+          >
+            {zoom > 1.02 ? `${zoom.toFixed(1)}× ✕` : '1.0×'}
+          </button>
+          <button
+            type="button"
+            aria-label="Увеличить масштаб"
+            disabled={zoom >= 5}
+            onClick={() => setZoom(Math.min(5, Number((zoom + 0.5).toFixed(1))))}
+            className="p-1 rounded-full disabled:opacity-35 hover:bg-white/10"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Section Tabs */}

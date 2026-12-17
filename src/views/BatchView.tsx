@@ -1,0 +1,313 @@
+import { useEffect, useRef, useState } from 'react';
+import { Archive, Check, Download, Plus } from 'lucide-react';
+import { BUILTIN_PRESETS } from '../data/presets';
+import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
+import { webglRenderer } from '../engine/webglRenderer';
+import { renderPhotoToFile, saveBatchFiles } from '../utils/exportHelper';
+import type { PhotoItem } from '../types/filter';
+
+function BatchThumb({
+  photo,
+  selected,
+  onToggle,
+}: {
+  photo: PhotoItem;
+  selected: boolean;
+  onToggle: () => void;
+}) {
+  const cvRef = useRef<HTMLCanvasElement | null>(null);
+  const customPresets = useAppStore((s) => s.customPresets);
+  const importedLuts = useAppStore((s) => s.importedLuts);
+
+  useEffect(() => {
+    const cv = cvRef.current;
+    if (!cv) return;
+    const params = resolveEffectiveParams(photo, customPresets);
+    const lut = params.lutId
+      ? importedLuts.find((l) => l.id === params.lutId)
+      : undefined;
+    webglRenderer.renderTo2DCanvas(
+      `${photo.id}_thumb_${photo.thumbSource.width}x${photo.thumbSource.height}`,
+      photo.thumbSource,
+      cv,
+      params,
+      photo.intensity,
+      lut,
+    );
+  }, [photo, customPresets, importedLuts]);
+
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className={`relative aspect-[4/5] rounded-lg overflow-hidden border transition ${
+        selected ? 'border-emerald-400 ring-1 ring-emerald-400' : 'mono-border opacity-45'
+      }`}
+    >
+      <canvas ref={cvRef} className="w-full h-full object-cover block" />
+      <span
+        className={`absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center border ${
+          selected
+            ? 'bg-emerald-400 text-black border-emerald-400'
+            : 'bg-black/60 text-white border-white/50'
+        }`}
+      >
+        {selected && <Check className="w-3 h-3" strokeWidth={3} />}
+      </span>
+    </button>
+  );
+}
+
+export function BatchView() {
+  const photos = useAppStore((s) => s.photos);
+  const selectedIds = useAppStore((s) => s.selectedPhotoIds);
+  const customPresets = useAppStore((s) => s.customPresets);
+  const favoriteIds = useAppStore((s) => s.favoriteIds);
+  const importedLuts = useAppStore((s) => s.importedLuts);
+  const settings = useAppStore((s) => s.settings);
+
+  const importFiles = useAppStore((s) => s.importFiles);
+  const togglePhotoSelection = useAppStore((s) => s.togglePhotoSelection);
+  const selectAllPhotos = useAppStore((s) => s.selectAllPhotos);
+  const clearPhotoSelection = useAppStore((s) => s.clearPhotoSelection);
+  const applyPresetToBatch = useAppStore((s) => s.applyPresetToBatch);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
+
+  const [presetScope, setPresetScope] = useState<'fav' | 'custom' | 'all'>('fav');
+  const [batchPresetId, setBatchPresetId] = useState<string>('a6');
+  const [intensity, setIntensity] = useState(100);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const allPresets = [...customPresets, ...BUILTIN_PRESETS];
+  const visiblePresets = allPresets.filter((pr) => {
+    if (presetScope === 'fav') return favoriteIds.includes(pr.id);
+    if (presetScope === 'custom') return pr.category === 'custom';
+    return true;
+  });
+
+  // Auto-default to all photos if none explicitly selected yet
+  const effectiveSelected =
+    selectedIds.length > 0 ? selectedIds : photos.map((p) => p.id);
+
+  const applySelectedPreset = (presetId: string, nextIntensity = intensity) => {
+    setBatchPresetId(presetId);
+    applyPresetToBatch(effectiveSelected, presetId, nextIntensity);
+  };
+
+  const handleBatchExport = async (mode: 'auto' | 'zip') => {
+    const targets = photos.filter((p) => effectiveSelected.includes(p.id));
+    if (targets.length === 0) return;
+
+    setProgress({ done: 0, total: targets.length });
+    try {
+      const files: File[] = [];
+      for (let i = 0; i < targets.length; i++) {
+        const f = await renderPhotoToFile(
+          targets[i],
+          customPresets,
+          importedLuts,
+          settings.exportFormat,
+          settings.exportQuality,
+        );
+        files.push(f);
+        setProgress({ done: i + 1, total: targets.length });
+        // Yield a frame so iOS Safari stays responsive & avoids thermal spikes
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      await saveBatchFiles(files, mode);
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <header className="safe-top px-3 pb-2 pt-2 border-b mono-border flex items-center justify-between shrink-0">
+        <span className="text-xs font-semibold uppercase tracking-wider">Пакетная обработка</span>
+        <div className="flex items-center gap-2">
+          {photos.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                selectedIds.length === photos.length ? clearPhotoSelection() : selectAllPhotos()
+              }
+              className="text-[11px] mono-muted"
+            >
+              {selectedIds.length === photos.length ? 'Снять все' : 'Выбрать все'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="w-7 h-7 rounded-full mono-inv flex items-center justify-center"
+            aria-label="Добавить фото"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            void importFiles(e.target.files);
+            e.target.value = '';
+          }
+        }}
+      />
+
+      {photos.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
+          <p className="text-xs mono-muted">Загрузите несколько фото, чтобы применить фильтр сразу ко всей серии.</p>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="px-4 py-2.5 rounded-xl mono-inv text-xs font-semibold"
+          >
+            + Выбрать фотографии
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* Preset Strip */}
+          <div className="px-3 py-2 border-b mono-border space-y-2 shrink-0 mono-surface">
+            <div className="flex items-center justify-between text-[10px]">
+              <div className="flex gap-1.5">
+                {(
+                  [
+                    { id: 'fav', label: '★ Избранное' },
+                    { id: 'custom', label: 'Мои' },
+                    { id: 'all', label: 'Все (84)' },
+                  ] as const
+                ).map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setPresetScope(s.id)}
+                    className={`px-2 py-0.5 rounded-full ${
+                      presetScope === s.id ? 'mono-inv font-semibold' : 'mono-muted'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+              <span className="font-mono mono-muted">Сила: {intensity}%</span>
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {visiblePresets.map((pr) => (
+                <button
+                  key={pr.id}
+                  type="button"
+                  onClick={() => applySelectedPreset(pr.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono border flex items-center gap-1 whitespace-nowrap ${
+                    batchPresetId === pr.id
+                      ? 'mono-inv font-semibold border-transparent'
+                      : 'mono-border mono-muted'
+                  }`}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: pr.accentColor }}
+                  />
+                  {pr.code}
+                </button>
+              ))}
+            </div>
+
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={intensity}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setIntensity(v);
+                applyPresetToBatch(effectiveSelected, batchPresetId, v);
+              }}
+              className="mono-range"
+            />
+          </div>
+
+          {/* Photo Grid */}
+          <div className="flex-1 overflow-y-auto no-scrollbar p-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {photos.map((ph) => (
+                <BatchThumb
+                  key={ph.id}
+                  photo={ph}
+                  selected={effectiveSelected.includes(ph.id)}
+                  onToggle={() => {
+                    if (selectedIds.length === 0) {
+                      // Initialize selection with all except toggled one
+                      for (const item of photos) {
+                        if (item.id !== ph.id) togglePhotoSelection(item.id);
+                      }
+                    } else {
+                      togglePhotoSelection(ph.id);
+                    }
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Export Footer */}
+          <div className="p-3 border-t mono-border mono-surface space-y-2 shrink-0">
+            {progress && (
+              <div className="space-y-1">
+                <div className="flex justify-between text-[10px] font-mono">
+                  <span>Рендер 4K…</span>
+                  <span>
+                    {progress.done}/{progress.total}
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full mono-surface-2 overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-400 transition-all"
+                    style={{ width: `${(progress.done / progress.total) * 100}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                disabled={Boolean(progress) || effectiveSelected.length === 0}
+                onClick={() => void handleBatchExport('auto')}
+                className="col-span-2 py-2.5 rounded-xl mono-inv text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Сохранить ({effectiveSelected.length})
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(progress) || effectiveSelected.length === 0}
+                onClick={() => void handleBatchExport('zip')}
+                className="py-2.5 rounded-xl border mono-border text-xs font-medium flex items-center justify-center gap-1 disabled:opacity-50"
+              >
+                <Archive className="w-3.5 h-3.5" />
+                ZIP
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveTab('studio')}
+              className="w-full text-[10px] mono-muted text-center"
+            >
+              Нажмите на фото выше, чтобы исключить его из сохранения
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

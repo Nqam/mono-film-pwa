@@ -1,0 +1,136 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark light;
+  --mono-bg: #000000;
+  --mono-surface: #0c0c0c;
+  --mono-surface-2: #161616;
+  --mono-border: #242424;
+  --mono-fg: #f5f5f5;
+  --mono-muted: #888888;
+  --mono-inv-bg: #ffffff;
+  --mono-inv-fg: #000000;
+  --mono-accent: #f59e0b;
+}
+
+html.theme-oled {
+  color-scheme: dark;
+  --mono-bg: #000000;
+  --mono-surface: #0c0c0c;
+  --mono-surface-2: #171717;
+  --mono-border: #242424;
+  --mono-fg: #f5f5f5;
+  --mono-muted: #888888;
+  --mono-inv-bg: #ffffff;
+  --mono-inv-fg: #000000;
+}
+
+html.theme-paper {
+  color-scheme: light;
+  --mono-bg: #fafafa;
+  --mono-surface: #ffffff;
+  --mono-surface-2: #efefef;
+  --mono-border: #e2e2e2;
+  --mono-fg: #0d0d0d;
+  --mono-muted: #6b6b6b;
+  --mono-inv-bg: #0d0d0d;
+  --mono-inv-fg: #ffffff;
+}
+
+html.accent-amber { --mono-accent: #f59e0b; }
+html.accent-coral { --mono-accent: #fb7185; }
+html.accent-sky { --mono-accent: #38bdf8; }
+html.accent-emerald { --mono-accent: #34d399; }
+html.accent-mono { --mono-accent: var(--mono-fg); }
+
+html.font-ui-system body {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+}
+html.font-ui-sans body {
+  font-family: "Inter", "Helvetica Neue", Arial, sans-serif;
+}
+html.font-ui-serif body {
+  font-family: Georgia, "Times New Roman", serif;
+}
+html.font-ui-mono body {
+  font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--mono-bg);
+  color: var(--mono-fg);
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mono-bg { background-color: var(--mono-bg); color: var(--mono-fg); }
+.mono-surface { background-color: var(--mono-surface); }
+.mono-surface-2 { background-color: var(--mono-surface-2); }
+.mono-border { border-color: var(--mono-border); }
+.mono-muted { color: var(--mono-muted); }
+.mono-inv { background-color: var(--mono-inv-bg); color: var(--mono-inv-fg); }
+
+.safe-top {
+  padding-top: max(env(safe-area-inset-top), 8px);
+}
+.safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom), 8px);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Precision Leica-style monochrome slider */
+input[type="range"].mono-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 24px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+input[type="range"].mono-range::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--mono-border);
+  border-radius: 2px;
+}
+
+input[type="range"].mono-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -7px;
+  border-radius: 9999px;
+  background: var(--mono-fg);
+  border: 2px solid var(--mono-bg);
+  box-shadow: 0 0 0 1px var(--mono-fg);
+}
+
+input[type="range"].mono-range::-moz-range-track {
+  height: 2px;
+  background: var(--mono-border);
+  border-radius: 2px;
+}
+
+input[type="range"].mono-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--mono-fg);
+  border: 2px solid var(--mono-bg);
+  box-shadow: 0 0 0 1px var(--mono-fg);
+}

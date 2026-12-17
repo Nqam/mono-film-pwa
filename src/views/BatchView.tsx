@@ -68,12 +68,31 @@ export function BatchView() {
   const settings = useAppStore((s) => s.settings);
 
   const importFiles = useAppStore((s) => s.importFiles);
-  const togglePhotoSelection = useAppStore((s) => s.togglePhotoSelection);
-  const selectAllPhotos = useAppStore((s) => s.selectAllPhotos);
-  const clearPhotoSelection = useAppStore((s) => s.clearPhotoSelection);
   const applyPresetToBatch = useAppStore((s) => s.applyPresetToBatch);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
+
+  // Local batch inclusion state (fixes "Снять все" so 0/N works cleanly)
+  const [includedIds, setIncludedIds] = useState<Set<string>>(() =>
+    selectedIds.length > 0 ? new Set(selectedIds) : new Set(photos.map((p) => p.id)),
+  );
+
+  // Keep newly imported photos included automatically
+  const prevCountRef = useRef(photos.length);
+  useEffect(() => {
+    if (photos.length > prevCountRef.current) {
+      setIncludedIds((prev) => {
+        const next = new Set(prev);
+        for (const p of photos) next.add(p.id);
+        return next;
+      });
+    }
+    prevCountRef.current = photos.length;
+  }, [photos]);
+
+  const effectiveSelected = photos
+    .filter((p) => includedIds.has(p.id))
+    .map((p) => p.id);
 
   const cycleBatchGrid = () => {
     const next = settings.batchGridCols === 2 ? 3 : settings.batchGridCols === 3 ? 4 : 2;
@@ -92,10 +111,6 @@ export function BatchView() {
     if (presetScope === 'custom') return pr.category === 'custom';
     return true;
   });
-
-  // Auto-default to all photos if none explicitly selected yet
-  const effectiveSelected =
-    selectedIds.length > 0 ? selectedIds : photos.map((p) => p.id);
 
   const applySelectedPreset = (presetId: string, nextIntensity = intensity) => {
     setBatchPresetId(presetId);
@@ -144,12 +159,16 @@ export function BatchView() {
           {photos.length > 0 && (
             <button
               type="button"
-              onClick={() =>
-                selectedIds.length === photos.length ? clearPhotoSelection() : selectAllPhotos()
-              }
+              onClick={() => {
+                if (effectiveSelected.length === photos.length) {
+                  setIncludedIds(new Set());
+                } else {
+                  setIncludedIds(new Set(photos.map((p) => p.id)));
+                }
+              }}
               className="text-[11px] mono-muted"
             >
-              {selectedIds.length === photos.length ? 'Снять все' : 'Выбрать все'}
+              {effectiveSelected.length === photos.length ? 'Снять все' : 'Выбрать все'}
             </button>
           )}
           <button
@@ -262,16 +281,14 @@ export function BatchView() {
                 <BatchThumb
                   key={ph.id}
                   photo={ph}
-                  selected={effectiveSelected.includes(ph.id)}
+                  selected={includedIds.has(ph.id)}
                   onToggle={() => {
-                    if (selectedIds.length === 0) {
-                      // Initialize selection with all except toggled one
-                      for (const item of photos) {
-                        if (item.id !== ph.id) togglePhotoSelection(item.id);
-                      }
-                    } else {
-                      togglePhotoSelection(ph.id);
-                    }
+                    setIncludedIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(ph.id)) next.delete(ph.id);
+                      else next.add(ph.id);
+                      return next;
+                    });
                   }}
                 />
               ))}

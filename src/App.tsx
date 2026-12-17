@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAppStore } from './store/useAppStore';
-import { initPwaUpdater } from './utils/pwaUpdater';
+import {
+  checkAndApplyPwaUpdate,
+  fetchRemoteVersion,
+  initPwaUpdater,
+} from './utils/pwaUpdater';
 import { BottomNav } from './components/BottomNav';
 import { StudioView } from './views/StudioView';
 import { FilterGridView } from './views/FilterGridView';
@@ -14,10 +18,31 @@ export function App() {
   const settings = useAppStore((s) => s.settings);
   const hydrate = useAppStore((s) => s.hydrate);
   const [hasUpdate, setHasUpdate] = useState(false);
+  const [remoteVer, setRemoteVer] = useState<string | null>(null);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const lastCheckRef = useRef(0);
 
   useEffect(() => {
     void hydrate();
     initPwaUpdater(() => setHasUpdate(true));
+
+    const checkRemote = async () => {
+      const now = Date.now();
+      if (now - lastCheckRef.current < 180_000) return;
+      lastCheckRef.current = now;
+      const info = await fetchRemoteVersion();
+      if (info && info.buildId !== __BUILD_ID__) {
+        setHasUpdate(true);
+        setRemoteVer(info.version);
+      }
+    };
+
+    void checkRemote();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void checkRemote();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
   }, [hydrate]);
 
   // Sync theme, font, accent, and <meta name="theme-color">
@@ -62,6 +87,28 @@ export function App() {
 
   return (
     <div className="app-shell sm:border-x mono-border">
+      {hasUpdate && !bannerDismissed && (
+        <div className="px-3 py-1.5 bg-amber-400 text-black text-[11px] font-medium flex items-center justify-between gap-2 shrink-0 z-30">
+          <span>Доступно обновление {remoteVer ? `v${remoteVer}` : ''} с GitHub</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void checkAndApplyPwaUpdate()}
+              className="px-2 py-0.5 rounded bg-black text-white text-[10px] font-semibold"
+            >
+              Обновить
+            </button>
+            <button
+              type="button"
+              onClick={() => setBannerDismissed(true)}
+              aria-label="Скрыть"
+              className="px-1 font-bold"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
       <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
         {activeTab === 'studio' && <StudioView />}
         {activeTab === 'filters' && <FilterGridView />}

@@ -35,6 +35,8 @@ export function LiveCanvas({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
+  const histTimerRef = useRef<number | null>(null);
+  const lastHistAtRef = useRef<number>(0);
   const [showOriginal, setShowOriginal] = useState(false);
 
   const zoomStateRef = useRef({ zoom, pan, onZoomPanChange, enableBeforeAfter });
@@ -86,13 +88,33 @@ export function LiveCanvas({
     }
 
     if (onHistogram && !showOriginal) {
-      onHistogram(webglRenderer.computeHistogram(work));
+      const now = performance.now();
+      const emitHist = () => {
+        lastHistAtRef.current = performance.now();
+        onHistogram(webglRenderer.computeHistogram(work));
+      };
+      if (histTimerRef.current !== null) {
+        window.clearTimeout(histTimerRef.current);
+        histTimerRef.current = null;
+      }
+      if (now - lastHistAtRef.current >= 120) {
+        emitHist();
+      } else {
+        histTimerRef.current = window.setTimeout(emitHist, 120);
+      }
     }
 
     if (transform && finalCanvas !== work) {
       finalCanvas.width = 1;
       finalCanvas.height = 1;
     }
+
+    return () => {
+      if (histTimerRef.current !== null) {
+        window.clearTimeout(histTimerRef.current);
+        histTimerRef.current = null;
+      }
+    };
   }, [photoId, source, params, intensity, transform, lut, showOriginal, onHistogram]);
 
   // Pinch-to-zoom, pan, double-tap, and smart hold-to-compare

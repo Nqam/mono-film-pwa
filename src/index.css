@@ -63,7 +63,7 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
-  background-color: var(--mono-bg);
+  background-color: var(--mono-surface);
   color: var(--mono-fg);
   overscroll-behavior-y: contain;
   -webkit-tap-highlight-color: transparent;
@@ -88,6 +88,7 @@ body,
   #root,
   .app-shell {
     height: 100vh;
+    min-height: 100vh;
   }
 }
 
@@ -116,7 +117,7 @@ body,
   grid-template-columns: repeat(5, minmax(0, 1fr));
   background-color: var(--mono-surface);
   border-top: 1px solid var(--mono-border);
-  padding: 6px max(8px, env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+  padding: 6px max(8px, env(safe-area-inset-right, 0px)) max(10px, calc(env(safe-area-inset-bottom, 0px) - 16px)) max(8px, env(safe-area-inset-left, 0px));
   flex-shrink: 0;
   z-index: 20;
 }

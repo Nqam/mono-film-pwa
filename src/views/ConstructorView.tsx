@@ -37,6 +37,7 @@ function SliderRow({
   value,
   min,
   max,
+  defaultVal = 0,
   dot,
   onChange,
   onReset,
@@ -45,23 +46,45 @@ function SliderRow({
   value: number;
   min: number;
   max: number;
+  defaultVal?: number;
   dot?: string;
   onChange: (v: number) => void;
   onReset: () => void;
 }) {
+  const tapTimeRef = useRef(0);
   return (
     <div className="space-y-0.5">
       <div className="flex items-center justify-between text-[11px]">
         <button
           type="button"
-          onDoubleClick={onReset}
+          onClick={() => {
+            const now = Date.now();
+            if (now - tapTimeRef.current < 320) {
+              onReset();
+              tapTimeRef.current = 0;
+            } else {
+              tapTimeRef.current = now;
+            }
+          }}
           className="flex items-center gap-1.5 text-left"
-          title="Двойной тап сбрасывает в 0"
+          title="Двойной тап сбрасывает значение"
         >
           {dot && <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: dot }} />}
           <span>{label}</span>
         </button>
-        <span className="font-mono text-[10px] mono-muted">{value}</span>
+        <div className="flex items-center gap-1.5">
+          {value !== defaultVal && (
+            <button
+              type="button"
+              onClick={onReset}
+              aria-label={`Сбросить ${label}`}
+              className="text-[10px] px-1 rounded mono-surface-2 mono-muted hover:opacity-100"
+            >
+              ↺
+            </button>
+          )}
+          <span className="font-mono text-[10px] mono-muted min-w-[24px] text-right">{value}</span>
+        </div>
       </div>
       <MonoSlider
         min={min}
@@ -174,7 +197,12 @@ export function ConstructorView() {
           </button>
           <button
             type="button"
-            onClick={() => setSaveOpen(true)}
+            onClick={() => {
+              const nextNum = customPresets.length + 1;
+              setPresetCode(`MY${nextNum}`);
+              setPresetName(`Мой пресет ${nextNum}`);
+              setSaveOpen(true);
+            }}
             className="px-2.5 py-1.5 rounded-lg mono-inv text-[11px] font-semibold flex items-center gap-1"
           >
             <Save className="w-3 h-3" />
@@ -396,9 +424,9 @@ export function ConstructorView() {
 
         {section === 'tone' && (
           <>
-            <SliderRow label="Оттенок теней (Hue)" value={params.shadowHue} min={0} max={360} dot="#60a5fa" onChange={(v) => setNum('shadowHue', v)} onReset={() => setNum('shadowHue', 220)} />
+            <SliderRow label="Оттенок теней (Hue)" value={params.shadowHue} min={0} max={360} defaultVal={220} dot="#60a5fa" onChange={(v) => setNum('shadowHue', v)} onReset={() => setNum('shadowHue', 220)} />
             <SliderRow label="Сила тона теней" value={params.shadowSat} min={0} max={100} onChange={(v) => setNum('shadowSat', v)} onReset={() => setNum('shadowSat', 0)} />
-            <SliderRow label="Оттенок светов (Hue)" value={params.highlightHue} min={0} max={360} dot="#fbbf24" onChange={(v) => setNum('highlightHue', v)} onReset={() => setNum('highlightHue', 40)} />
+            <SliderRow label="Оттенок светов (Hue)" value={params.highlightHue} min={0} max={360} defaultVal={40} dot="#fbbf24" onChange={(v) => setNum('highlightHue', v)} onReset={() => setNum('highlightHue', 40)} />
             <SliderRow label="Сила тона светов" value={params.highlightSat} min={0} max={100} onChange={(v) => setNum('highlightSat', v)} onReset={() => setNum('highlightSat', 0)} />
             <SliderRow label="Баланс (Shadows ↔ Highlights)" value={params.splitBalance} min={-100} max={100} onChange={(v) => setNum('splitBalance', v)} onReset={() => setNum('splitBalance', 0)} />
           </>
@@ -407,7 +435,7 @@ export function ConstructorView() {
         {section === 'film' && (
           <>
             <SliderRow label="Зерно плёнки (Grain)" value={params.grain} min={0} max={100} dot="#f59e0b" onChange={(v) => setNum('grain', v)} onReset={() => setNum('grain', 0)} />
-            <SliderRow label="Размер зерна" value={params.grainSize} min={0} max={100} onChange={(v) => setNum('grainSize', v)} onReset={() => setNum('grainSize', 35)} />
+            <SliderRow label="Размер зерна" value={params.grainSize} min={0} max={100} defaultVal={35} onChange={(v) => setNum('grainSize', v)} onReset={() => setNum('grainSize', 35)} />
             <SliderRow label="Халация (Halation)" value={params.halation} min={0} max={100} dot="#ef4444" onChange={(v) => setNum('halation', v)} onReset={() => setNum('halation', 0)} />
             <SliderRow label="Виньетка" value={params.vignette} min={-100} max={100} onChange={(v) => setNum('vignette', v)} onReset={() => setNum('vignette', 0)} />
             <SliderRow label="Чёткость (Clarity)" value={params.clarity} min={-100} max={100} onChange={(v) => setNum('clarity', v)} onReset={() => setNum('clarity', 0)} />

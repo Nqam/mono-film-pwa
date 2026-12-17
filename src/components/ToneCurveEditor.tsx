@@ -20,6 +20,7 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
   const [channel, setChannel] = useState<ChannelKey>('rgb');
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const lastTapRef = useRef<{ idx: number; time: number }>({ idx: -1, time: 0 });
 
   const pts = [...curves[channel]].sort((a, b) => a.x - b.x);
   const lut = buildCurveLut(pts);
@@ -50,7 +51,8 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
   const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     const target = e.target as SVGElement;
     if (target.dataset.ptIndex !== undefined) return;
-    const pt = toNormalized(e.clientX, e.clientY);
+    const raw = toNormalized(e.clientX, e.clientY);
+    const pt = { x: Math.max(0.04, Math.min(0.96, raw.x)), y: raw.y };
     const next = [...pts, pt].sort((a, b) => a.x - b.x);
     const newIdx = next.findIndex((p) => p === pt);
     updateChannelPoints(next);
@@ -150,28 +152,43 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
           />
 
           {pts.map((p, idx) => (
-            <circle
-              key={idx}
-              data-pt-index={idx}
-              cx={p.x * 200}
-              cy={(1 - p.y) * 200}
-              r={7}
-              fill="var(--mono-bg)"
-              stroke={activeColor}
-              strokeWidth="2.5"
-              className="cursor-grab"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                setDragIndex(idx);
-                svgRef.current?.setPointerCapture(e.pointerId);
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                if (idx > 0 && idx < pts.length - 1) {
-                  updateChannelPoints(pts.filter((_, i) => i !== idx));
-                }
-              }}
-            />
+            <g key={idx}>
+              <circle
+                data-pt-index={idx}
+                cx={p.x * 200}
+                cy={(1 - p.y) * 200}
+                r={16}
+                fill="transparent"
+                className="cursor-grab"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  const now = Date.now();
+                  if (
+                    idx > 0 &&
+                    idx < pts.length - 1 &&
+                    lastTapRef.current.idx === idx &&
+                    now - lastTapRef.current.time < 320
+                  ) {
+                    updateChannelPoints(pts.filter((_, i) => i !== idx));
+                    lastTapRef.current = { idx: -1, time: 0 };
+                    setDragIndex(null);
+                    return;
+                  }
+                  lastTapRef.current = { idx, time: now };
+                  setDragIndex(idx);
+                  svgRef.current?.setPointerCapture(e.pointerId);
+                }}
+              />
+              <circle
+                cx={p.x * 200}
+                cy={(1 - p.y) * 200}
+                r={6.5}
+                fill="var(--mono-bg)"
+                stroke={activeColor}
+                strokeWidth="2.5"
+                className="pointer-events-none"
+              />
+            </g>
           ))}
         </svg>
       </div>

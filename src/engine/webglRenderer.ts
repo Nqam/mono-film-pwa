@@ -165,11 +165,12 @@ void main() {
     col.b = texture(uImage, clamp(uv - dir * shift, 0.0, 1.0)).b;
   }
 
-  // 2. Sharpen & Local Clarity (normalized radius so thumbnails match 4K)
+  // 2. Sharpen & Local Clarity (isotropic normalized radius so thumbnails match 4K on any aspect ratio)
   float minDim = max(1.0, min(uResolution.x, uResolution.y));
+  vec2 uvIso = vec2(minDim / max(1.0, uResolution.x), minDim / max(1.0, uResolution.y)) / 1000.0;
   if (uSharpen > 0.001 || abs(uClarity) > 0.001) {
-    vec2 stepSharp = vec2(1.0 / minDim) * 1.1;
-    vec2 stepClar = vec2(1.0 / minDim) * 5.0;
+    vec2 stepSharp = uvIso * 1.4;
+    vec2 stepClar = uvIso * 6.0;
 
     if (uSharpen > 0.001) {
       vec3 blurS = (
@@ -324,25 +325,25 @@ void main() {
     col = mix(vec3(monoP), clamp(boosted, 0.0, 1.0), keepMask);
   }
 
-  // 13. Split Toning
+  // 13. Split Toning (luminance-preserving photographic tinting)
   if (uShadowSat > 0.001 || uHighlightSat > 0.001) {
     float lumS = dot(col, vec3(0.299, 0.587, 0.114));
     float pivot = clamp(0.5 - uSplitBalance * 0.35, 0.1, 0.9);
     if (uShadowSat > 0.001) {
-      vec3 shTint = hsl2rgb(vec3(uShadowHue / 360.0, 0.65, 0.5));
-      float wSh = (1.0 - smoothstep(0.0, pivot + 0.15, lumS)) * uShadowSat * 0.55;
-      col = mix(col, col * mix(vec3(1.0), shTint * 1.4, 0.7), wSh);
+      vec3 shTint = hsl2rgb(vec3(uShadowHue / 360.0, 0.75, 0.52));
+      float wSh = (1.0 - smoothstep(0.0, pivot + 0.16, lumS)) * uShadowSat;
+      col = clamp(col + (shTint - 0.5) * wSh * 0.38, 0.0, 1.0);
     }
     if (uHighlightSat > 0.001) {
-      vec3 hiTint = hsl2rgb(vec3(uHighlightHue / 360.0, 0.65, 0.5));
-      float wHi = smoothstep(pivot - 0.15, 1.0, lumS) * uHighlightSat * 0.55;
-      col = mix(col, col * mix(vec3(1.0), hiTint * 1.4, 0.7), wHi);
+      vec3 hiTint = hsl2rgb(vec3(uHighlightHue / 360.0, 0.75, 0.55));
+      float wHi = smoothstep(pivot - 0.16, 1.0, lumS) * uHighlightSat;
+      col = mix(col, clamp(col * mix(vec3(1.0), hiTint * 1.3, 0.55) + (hiTint - 0.5) * 0.14, 0.0, 1.0), wHi * 0.65);
     }
   }
 
-  // 14. Halation (CineStill red-orange bloom around bright highlights)
+  // 14. Halation (CineStill red-orange bloom around bright highlights, isotropic)
   if (uHalation > 0.001) {
-    vec2 hStep = vec2(1.0 / minDim) * 7.5;
+    vec2 hStep = uvIso * 9.5;
     vec3 hBloom = vec3(0.0);
     hBloom += max(vec3(0.0), texture(uImage, clamp(uv + vec2(hStep.x, 0.0), 0.0, 1.0)).rgb - 0.74);
     hBloom += max(vec3(0.0), texture(uImage, clamp(uv - vec2(hStep.x, 0.0), 0.0, 1.0)).rgb - 0.74);
@@ -424,9 +425,35 @@ class MonoWebGLRenderer {
   private defaultLutTex: WebGLTexture | null = null;
   private activeLutId: string | null = null;
   private sourceCache = new Map<string, WebGLTexture>();
+  private uniformLocs = new Map<string, WebGLUniformLocation | null>();
+  private hslBuf = new Float32Array(24);
+  private matBuf = new Float32Array(9);
+  private lastCurvesRef: FilterParams['curves'] | null = null;
+  private histCanvas: HTMLCanvasElement | null = null;
   private maxCacheSize = 24;
   private maxTextureSize = 4096;
   private isWebGLAvailable = true;
+
+  private getU(name: string): WebGLUniformLocation | null {
+    if (!this.gl || !this.program) return null;
+    if (this.uniformLocs.has(name)) return this.uniformLocs.get(name)!;
+    const loc = this.gl.getUniformLocation(this.program, name);
+    this.uniformLocs.set(name, loc);
+    return loc;
+  }
+
+  private resetContextState(): void {
+    this.gl = null;
+    this.program = null;
+    this.vao = null;
+    this.curvesTex = null;
+    this.lutTex = null;
+    this.defaultLutTex = null;
+    this.activeLutId = null;
+    this.lastCurvesRef = null;
+    this.uniformLocs.clear();
+    this.sourceCache.clear();
+  }
 
   private ensureInit(): boolean {
     if (!this.isWebGLAvailable) return false;
@@ -434,11 +461,13 @@ class MonoWebGLRenderer {
 
     try {
       const canvas = this.canvas ?? document.createElement('canvas');
-      this.canvas = canvas;
-      canvas.addEventListener('webglcontextlost', (e) => {
-        e.preventDefault();
-        this.sourceCache.clear();
-      });
+      if (!this.canvas) {
+        this.canvas = canvas;
+        canvas.addEventListener('webglcontextlost', (e) => {
+          e.preventDefault();
+          this.resetContextState();
+        });
+      }
 
       const gl = canvas.getContext('webgl2', {
         alpha: true,
@@ -507,6 +536,8 @@ class MonoWebGLRenderer {
       this.vao = vao;
       this.curvesTex = curvesTex;
       this.defaultLutTex = defLut;
+      this.uniformLocs.clear();
+      this.lastCurvesRef = null;
       this.maxTextureSize = Math.min(
         4096,
         Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096,
@@ -584,14 +615,17 @@ class MonoWebGLRenderer {
     // Source image -> unit 0
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, srcTex);
-    gl.uniform1i(gl.getUniformLocation(prog, 'uImage'), 0);
+    gl.uniform1i(this.getU('uImage'), 0);
 
-    // Curves -> unit 1
-    const curveData = bakeCurvesTextureData(params.curves);
+    // Curves -> unit 1 (only rebake & upload when curves reference changes)
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.curvesTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveData);
-    gl.uniform1i(gl.getUniformLocation(prog, 'uCurves'), 1);
+    if (this.lastCurvesRef !== params.curves) {
+      const curveData = bakeCurvesTextureData(params.curves);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveData);
+      this.lastCurvesRef = params.curves;
+    }
+    gl.uniform1i(this.getU('uCurves'), 1);
 
     // Optional 3D LUT -> unit 2
     gl.activeTexture(gl.TEXTURE2);
@@ -618,19 +652,19 @@ class MonoWebGLRenderer {
       } else {
         gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
       }
-      gl.uniform1f(gl.getUniformLocation(prog, 'uHasLut'), 1.0);
-      gl.uniform1f(gl.getUniformLocation(prog, 'uLutSize'), lut.size);
+      gl.uniform1f(this.getU('uHasLut'), 1.0);
+      gl.uniform1f(this.getU('uLutSize'), lut.size);
     } else {
       gl.bindTexture(gl.TEXTURE_2D, this.defaultLutTex);
-      gl.uniform1f(gl.getUniformLocation(prog, 'uHasLut'), 0.0);
-      gl.uniform1f(gl.getUniformLocation(prog, 'uLutSize'), 2.0);
+      gl.uniform1f(this.getU('uHasLut'), 0.0);
+      gl.uniform1f(this.getU('uLutSize'), 2.0);
     }
-    gl.uniform1i(gl.getUniformLocation(prog, 'uLut'), 2);
+    gl.uniform1i(this.getU('uLut'), 2);
 
     const set1f = (name: string, val: number) =>
-      gl.uniform1f(gl.getUniformLocation(prog, name), val);
+      gl.uniform1f(this.getU(name), val);
 
-    gl.uniform2f(gl.getUniformLocation(prog, 'uResolution'), width, height);
+    gl.uniform2f(this.getU('uResolution'), width, height);
     set1f('uIntensity', Math.max(0, Math.min(1, intensity / 100)));
 
     set1f('uExposure', params.exposure / 100);
@@ -647,7 +681,7 @@ class MonoWebGLRenderer {
     set1f('uSaturation', params.saturation / 100);
     set1f('uSkinTone', params.skinTone / 100);
     set1f('uBw', params.bw / 100);
-    gl.uniform3fv(gl.getUniformLocation(prog, 'uBwMix'), params.bwMix);
+    gl.uniform3fv(this.getU('uBwMix'), params.bwMix);
 
     set1f('uShadowHue', params.shadowHue);
     set1f('uShadowSat', params.shadowSat / 100);
@@ -655,13 +689,12 @@ class MonoWebGLRenderer {
     set1f('uHighlightSat', params.highlightSat / 100);
     set1f('uSplitBalance', params.splitBalance / 100);
 
-    const hslArr = new Float32Array(24);
     HSL_ORDER.forEach((k, i) => {
-      hslArr[i * 3] = params.hsl[k].hue / 100;
-      hslArr[i * 3 + 1] = params.hsl[k].sat / 100;
-      hslArr[i * 3 + 2] = params.hsl[k].lum / 100;
+      this.hslBuf[i * 3] = params.hsl[k].hue / 100;
+      this.hslBuf[i * 3 + 1] = params.hsl[k].sat / 100;
+      this.hslBuf[i * 3 + 2] = params.hsl[k].lum / 100;
     });
-    gl.uniform3fv(gl.getUniformLocation(prog, 'uHsl'), hslArr);
+    gl.uniform3fv(this.getU('uHsl'), this.hslBuf);
 
     set1f('uGrain', params.grain / 100);
     set1f('uGrainSize', params.grainSize / 100);
@@ -675,26 +708,19 @@ class MonoWebGLRenderer {
 
     if (params.colorMatrix && params.colorMatrix.length === 9) {
       set1f('uHasMatrix', 1.0);
-      // GLSL mat3 is column-major, transpose row-major input
       const m = params.colorMatrix;
-      gl.uniformMatrix3fv(
-        gl.getUniformLocation(prog, 'uColorMatrix'),
-        false,
-        new Float32Array([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]),
-      );
+      this.matBuf[0] = m[0]; this.matBuf[1] = m[3]; this.matBuf[2] = m[6];
+      this.matBuf[3] = m[1]; this.matBuf[4] = m[4]; this.matBuf[5] = m[7];
+      this.matBuf[6] = m[2]; this.matBuf[7] = m[5]; this.matBuf[8] = m[8];
+      gl.uniformMatrix3fv(this.getU('uColorMatrix'), false, this.matBuf);
     } else {
       set1f('uHasMatrix', 0.0);
-      gl.uniformMatrix3fv(
-        gl.getUniformLocation(prog, 'uColorMatrix'),
-        false,
-        new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]),
-      );
     }
 
     if (params.duotone && params.duotone.amount > 0) {
       set1f('uDuotoneAmount', params.duotone.amount);
-      gl.uniform3fv(gl.getUniformLocation(prog, 'uDuotoneShadow'), params.duotone.shadow);
-      gl.uniform3fv(gl.getUniformLocation(prog, 'uDuotoneHighlight'), params.duotone.highlight);
+      gl.uniform3fv(this.getU('uDuotoneShadow'), params.duotone.shadow);
+      gl.uniform3fv(this.getU('uDuotoneHighlight'), params.duotone.highlight);
     } else {
       set1f('uDuotoneAmount', 0.0);
     }
@@ -756,13 +782,36 @@ class MonoWebGLRenderer {
     lut?: ImportedLut,
   ): Promise<Blob> {
     let bitmap: ImageBitmap | null = null;
+    let imgFallback: HTMLImageElement | null = null;
+    let objectUrl: string | null = null;
     let tempTex: WebGLTexture | null = null;
     try {
-      bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+      let srcW = 0;
+      let srcH = 0;
+      let texSource: TexImageSource;
+
+      if (typeof createImageBitmap === 'function') {
+        bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+        srcW = bitmap.width;
+        srcH = bitmap.height;
+        texSource = bitmap;
+      } else {
+        objectUrl = URL.createObjectURL(blob);
+        imgFallback = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Не удалось декодировать изображение'));
+          el.src = objectUrl!;
+        });
+        srcW = imgFallback.naturalWidth;
+        srcH = imgFallback.naturalHeight;
+        texSource = imgFallback;
+      }
+
       const maxEdge = Math.min(this.maxTextureSize, 4096);
-      const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
-      const w = Math.max(1, Math.round(bitmap.width * scale));
-      const h = Math.max(1, Math.round(bitmap.height * scale));
+      const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+      const w = Math.max(1, Math.round(srcW * scale));
+      const h = Math.max(1, Math.round(srcH * scale));
 
       const gradedCanvas = document.createElement('canvas');
       gradedCanvas.width = w;
@@ -777,13 +826,13 @@ class MonoWebGLRenderer {
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texSource);
           this.drawWithTexture(tempTex, w, h, params, intensity, lut);
           const gCtx = gradedCanvas.getContext('2d')!;
           gCtx.drawImage(this.canvas, 0, 0, w, h);
         }
       } else {
-        gradedCanvas.getContext('2d')!.drawImage(bitmap, 0, 0, w, h);
+        gradedCanvas.getContext('2d')!.drawImage(texSource, 0, 0, w, h);
       }
 
       const finalCanvas = compositeTransformAndText(gradedCanvas, transform);
@@ -809,6 +858,9 @@ class MonoWebGLRenderer {
       if (bitmap) {
         bitmap.close();
       }
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     }
   }
 
@@ -822,13 +874,16 @@ class MonoWebGLRenderer {
     const g = new Array(bins).fill(0);
     const b = new Array(bins).fill(0);
 
-    const tiny = document.createElement('canvas');
-    tiny.width = 96;
-    tiny.height = 96;
+    const tiny = this.histCanvas ?? document.createElement('canvas');
+    if (!this.histCanvas) {
+      tiny.width = 64;
+      tiny.height = 64;
+      this.histCanvas = tiny;
+    }
     const ctx = tiny.getContext('2d', { willReadFrequently: true });
     if (!ctx) return { r, g, b };
-    ctx.drawImage(source, 0, 0, 96, 96);
-    const data = ctx.getImageData(0, 0, 96, 96).data;
+    ctx.drawImage(source, 0, 0, 64, 64);
+    const data = ctx.getImageData(0, 0, 64, 64).data;
     const factor = bins / 256;
     for (let i = 0; i < data.length; i += 4) {
       r[Math.min(bins - 1, (data[i] * factor) | 0)]++;

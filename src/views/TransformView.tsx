@@ -162,9 +162,15 @@ export function TransformView() {
     }));
   };
 
+  const getCanvasRect = (): DOMRect | null => {
+    const cv = previewWrapRef.current?.querySelector('canvas');
+    return cv ? cv.getBoundingClientRect() : previewWrapRef.current?.getBoundingClientRect() ?? null;
+  };
+
   const handleDragText = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!draggingLayerRef.current || !previewWrapRef.current) return;
-    const rect = previewWrapRef.current.getBoundingClientRect();
+    if (!draggingLayerRef.current) return;
+    const rect = getCanvasRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
     const x = Math.max(0.05, Math.min(0.95, (e.clientX - rect.left) / rect.width));
     const y = Math.max(0.05, Math.min(0.95, (e.clientY - rect.top) / rect.height));
     updateLayer(draggingLayerRef.current, { x, y });
@@ -230,24 +236,36 @@ export function TransformView() {
           enableBeforeAfter={subTab !== 'text'}
         />
 
-        {subTab === 'text' && activeLayer && (
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              draggingLayerRef.current = activeLayer.id;
-              previewWrapRef.current?.setPointerCapture(e.pointerId);
-            }}
-            style={{
-              left: `${activeLayer.x * 100}%`,
-              top: `${activeLayer.y * 100}%`,
-            }}
-            className="absolute -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full border-2 border-amber-400 bg-black/50 text-[9px] text-amber-300 flex items-center justify-center cursor-move"
-            title="Перетащите текст"
-          >
-            ✥
-          </button>
-        )}
+        {subTab === 'text' && activeLayer && (() => {
+          const wrapRect = previewWrapRef.current?.getBoundingClientRect();
+          const canvasRect = previewWrapRef.current?.querySelector('canvas')?.getBoundingClientRect();
+          const leftPct =
+            wrapRect && canvasRect && wrapRect.width > 0
+              ? ((canvasRect.left - wrapRect.left + activeLayer.x * canvasRect.width) / wrapRect.width) * 100
+              : activeLayer.x * 100;
+          const topPct =
+            wrapRect && canvasRect && wrapRect.height > 0
+              ? ((canvasRect.top - wrapRect.top + activeLayer.y * canvasRect.height) / wrapRect.height) * 100
+              : activeLayer.y * 100;
+          return (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                draggingLayerRef.current = activeLayer.id;
+                previewWrapRef.current?.setPointerCapture(e.pointerId);
+              }}
+              style={{
+                left: `${leftPct}%`,
+                top: `${topPct}%`,
+              }}
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-amber-400 bg-black/60 text-xs text-amber-300 flex items-center justify-center cursor-move"
+              title="Перетащите текст"
+            >
+              ✥
+            </button>
+          );
+        })()}
       </div>
 
       {/* Sub-tabs */}
@@ -363,52 +381,101 @@ export function TransformView() {
 
             <div className="space-y-1">
               <div className="flex justify-between text-[11px]">
-                <span>Сдвиг кадра (X / Y)</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateActiveTransform((prev) => ({
-                      ...prev,
-                      rotate90: 0,
-                      straighten: 0,
-                      flipH: false,
-                      flipV: false,
-                      aspectRatio: 'free',
-                      crop: { x: 0, y: 0, w: 1, h: 1 },
-                    }))
-                  }
-                  className="text-[10px] mono-muted underline"
-                >
-                  Сброс кадра
-                </button>
+                <span>Масштаб обрезки</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono mono-muted">
+                    {Math.round((1 / Math.max(0.4, Math.max(tr.crop.w, tr.crop.h))) * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveTransform((prev) => ({
+                        ...prev,
+                        rotate90: 0,
+                        straighten: 0,
+                        flipH: false,
+                        flipV: false,
+                        aspectRatio: 'free',
+                        crop: { x: 0, y: 0, w: 1, h: 1 },
+                      }))
+                    }
+                    className="text-[10px] mono-muted underline"
+                  >
+                    Сброс кадра
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <MonoSlider
-                  min={0}
-                  max={Math.max(0, Math.round((1 - tr.crop.w) * 100))}
-                  value={Math.round(tr.crop.x * 100)}
-                  onChange={(v) =>
-                    updateActiveTransform((prev) => ({
-                      ...prev,
-                      crop: { ...prev.crop, x: v / 100 },
-                    }))
+              <MonoSlider
+                min={100}
+                max={250}
+                value={Math.round((1 / Math.max(0.4, Math.max(tr.crop.w, tr.crop.h))) * 100)}
+                onChange={(zoomPct) => {
+                  const factor = 100 / zoomPct;
+                  const ratioObj = RATIOS.find((r) => r.id === tr.aspectRatio);
+                  let baseW = 1;
+                  let baseH = 1;
+                  if (ratioObj?.ratio) {
+                    const swap = tr.rotate90 === 90 || tr.rotate90 === 270;
+                    const imgW = swap ? activePhoto.height : activePhoto.width;
+                    const imgH = swap ? activePhoto.width : activePhoto.height;
+                    const imgRatio = imgW / Math.max(1, imgH);
+                    if (imgRatio > ratioObj.ratio) {
+                      baseW = ratioObj.ratio / imgRatio;
+                    } else {
+                      baseH = imgRatio / ratioObj.ratio;
+                    }
                   }
-                  ariaLabel="Сдвиг кадра X"
-                />
-                <MonoSlider
-                  min={0}
-                  max={Math.max(0, Math.round((1 - tr.crop.h) * 100))}
-                  value={Math.round(tr.crop.y * 100)}
-                  onChange={(v) =>
-                    updateActiveTransform((prev) => ({
-                      ...prev,
-                      crop: { ...prev.crop, y: v / 100 },
-                    }))
-                  }
-                  ariaLabel="Сдвиг кадра Y"
-                />
-              </div>
+                  const nw = Math.max(0.25, Math.min(1, baseW * factor));
+                  const nh = Math.max(0.25, Math.min(1, baseH * factor));
+                  const cx = tr.crop.x + tr.crop.w / 2;
+                  const cy = tr.crop.y + tr.crop.h / 2;
+                  updateActiveTransform((prev) => ({
+                    ...prev,
+                    crop: {
+                      w: nw,
+                      h: nh,
+                      x: Math.max(0, Math.min(1 - nw, cx - nw / 2)),
+                      y: Math.max(0, Math.min(1 - nh, cy - nh / 2)),
+                    },
+                  }));
+                }}
+                ariaLabel="Масштаб обрезки"
+              />
             </div>
+
+            {(tr.crop.w < 0.99 || tr.crop.h < 0.99) && (
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] mono-muted">
+                  <span>Сдвиг области (X / Y)</span>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <MonoSlider
+                    min={0}
+                    max={Math.max(1, Math.round((1 - tr.crop.w) * 100))}
+                    value={Math.round(tr.crop.x * 100)}
+                    onChange={(v) =>
+                      updateActiveTransform((prev) => ({
+                        ...prev,
+                        crop: { ...prev.crop, x: Math.min(1 - prev.crop.w, v / 100) },
+                      }))
+                    }
+                    ariaLabel="Сдвиг кадра X"
+                  />
+                  <MonoSlider
+                    min={0}
+                    max={Math.max(1, Math.round((1 - tr.crop.h) * 100))}
+                    value={Math.round(tr.crop.y * 100)}
+                    onChange={(v) =>
+                      updateActiveTransform((prev) => ({
+                        ...prev,
+                        crop: { ...prev.crop, y: Math.min(1 - prev.crop.h, v / 100) },
+                      }))
+                    }
+                    ariaLabel="Сдвиг кадра Y"
+                  />
+                </div>
+              </div>
+            )}
           </>
         )}
 
@@ -630,6 +697,44 @@ export function TransformView() {
                       onChange={(v) => updateLayer(activeLayer.id, { opacity: v / 100 })}
                       ariaLabel="Прозрачность текста"
                     />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 items-center">
+                  <div className="space-y-0.5">
+                    <div className="flex justify-between text-[10px] mono-muted">
+                      <span>Интервал букв</span>
+                      <span>{activeLayer.letterSpacing}</span>
+                    </div>
+                    <MonoSlider
+                      min={-2}
+                      max={16}
+                      value={activeLayer.letterSpacing}
+                      onChange={(v) => updateLayer(activeLayer.id, { letterSpacing: v })}
+                      ariaLabel="Интервал букв"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-1 pt-2">
+                    {(
+                      [
+                        { id: 'left', label: 'L' },
+                        { id: 'center', label: 'C' },
+                        { id: 'right', label: 'R' },
+                      ] as const
+                    ).map((al) => (
+                      <button
+                        key={al.id}
+                        type="button"
+                        onClick={() => updateLayer(activeLayer.id, { align: al.id })}
+                        className={`px-2 py-1 rounded text-[10px] font-mono border ${
+                          activeLayer.align === al.id
+                            ? 'mono-inv font-semibold border-transparent'
+                            : 'mono-border mono-muted'
+                        }`}
+                      >
+                        {al.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 

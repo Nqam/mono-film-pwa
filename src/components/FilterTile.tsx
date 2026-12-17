@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { webglRenderer } from '../engine/webglRenderer';
+import { enqueueThumbRender } from '../engine/thumbQueue';
 import { thumbPreviewCache } from '../engine/imageLoader';
 import type { ImportedLut, Preset } from '../types/filter';
 
@@ -25,10 +25,15 @@ export function FilterTile({
   onToggleFav,
 }: FilterTileProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [imgSrc, setImgSrc] = useState<string | null>(() =>
-    thumbPreviewCache.get(`${photoId}:${preset.id}:${preset.createdAt ?? 0}`) ?? null,
+  const cacheKey = `${photoId}:${preset.id}:${preset.createdAt ?? 0}`;
+  const [imgSrc, setImgSrc] = useState<string | null>(
+    () => thumbPreviewCache.get(cacheKey) ?? null,
   );
   const [isVisible, setIsVisible] = useState(false);
+
+  useEffect(() => {
+    setImgSrc(thumbPreviewCache.get(cacheKey) ?? null);
+  }, [cacheKey]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -40,7 +45,7 @@ export function FilterTile({
           observer.disconnect();
         }
       },
-      { rootMargin: '140px' },
+      { rootMargin: '160px' },
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -48,31 +53,15 @@ export function FilterTile({
 
   useEffect(() => {
     if (!isVisible) return;
-    const cacheKey = `${photoId}:${preset.id}:${preset.createdAt ?? 0}`;
-    const cached = thumbPreviewCache.get(cacheKey);
-    if (cached) {
-      setImgSrc(cached);
-      return;
-    }
-
-    const raf = requestAnimationFrame(() => {
-      const temp = document.createElement('canvas');
-      webglRenderer.renderTo2DCanvas(
-        `${photoId}_thumb_${thumbSource.width}x${thumbSource.height}`,
-        thumbSource,
-        temp,
-        preset.params,
-        100,
-        lut,
-      );
-      const url = temp.toDataURL('image/jpeg', 0.82);
-      temp.width = 1;
-      temp.height = 1;
-      thumbPreviewCache.set(cacheKey, url);
-      setImgSrc(url);
+    return enqueueThumbRender({
+      cacheKey,
+      photoCacheKey: `${photoId}_thumb_${thumbSource.width}x${thumbSource.height}`,
+      thumbSource,
+      preset,
+      lut,
+      onDone: (url) => setImgSrc(url),
     });
-    return () => cancelAnimationFrame(raf);
-  }, [isVisible, photoId, thumbSource, preset, lut]);
+  }, [isVisible, cacheKey, photoId, thumbSource, preset, lut]);
 
   return (
     <div

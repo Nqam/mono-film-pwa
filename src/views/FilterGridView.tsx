@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Crop, Download, Pencil, Search, Star } from 'lucide-react';
+import { ChevronDown, ChevronUp, Crop, Download, Pencil, Search, Star, Trash2 } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
@@ -34,6 +34,7 @@ export function FilterGridView() {
   const setPhotoIntensity = useAppStore((s) => s.setPhotoIntensity);
   const toggleFavorite = useAppStore((s) => s.toggleFavorite);
   const forkPresetToLab = useAppStore((s) => s.forkPresetToLab);
+  const deleteCustomPreset = useAppStore((s) => s.deleteCustomPreset);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const loadDemoPhotos = useAppStore((s) => s.loadDemoPhotos);
 
@@ -41,6 +42,7 @@ export function FilterGridView() {
   const [previewCollapsed, setPreviewCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const activePhoto = photos.find((p) => p.id === activePhotoId) ?? photos[0] ?? null;
@@ -136,6 +138,30 @@ export function FilterGridView() {
         </div>
 
         <div className="flex items-center gap-1.5">
+          {currentPreset.isCustom && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmDelete) {
+                  setConfirmDelete(true);
+                  setTimeout(() => setConfirmDelete(false), 2500);
+                } else {
+                  deleteCustomPreset(currentPreset.id);
+                  applyPresetToPhoto(activePhoto.id, 'orig');
+                  setConfirmDelete(false);
+                }
+              }}
+              title="Удалить свой пресет"
+              className={`px-2 py-1.5 rounded-lg border text-[10px] flex items-center gap-1 ${
+                confirmDelete
+                  ? 'border-rose-500 bg-rose-500/20 text-rose-400 font-semibold'
+                  : 'mono-border mono-muted'
+              }`}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {confirmDelete && <span>Удалить?</span>}
+            </button>
+          )}
           {previewCollapsed && (
             <>
               <button
@@ -269,7 +295,10 @@ export function FilterGridView() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setSearchOpen(!searchOpen)}
+            onClick={() => {
+              if (searchOpen) setQuery('');
+              setSearchOpen(!searchOpen);
+            }}
             className={`p-1 rounded border ${searchOpen ? 'mono-inv border-transparent' : 'mono-border mono-muted'}`}
             aria-label="Поиск фильтра"
           >

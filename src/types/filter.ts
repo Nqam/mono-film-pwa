@@ -188,6 +188,8 @@ export interface AppSettings {
   previewQuality: 'eco' | 'balanced' | 'max';
   exportFormat: 'image/jpeg' | 'image/webp' | 'image/png';
   exportQuality: number; // 0.6..1.0
+  filterPreviewRatio: number; // 18..68 (%)
+  labPreviewRatio: number; // 18..68 (%)
 }
 
 export type AppTab =
@@ -287,6 +289,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   previewQuality: 'balanced',
   exportFormat: 'image/jpeg',
   exportQuality: 0.94,
+  filterPreviewRatio: 38,
+  labPreviewRatio: 36,
 };
 
 export type DeepPartialFilter = Partial<Omit<FilterParams, 'hsl' | 'curves'>> & {

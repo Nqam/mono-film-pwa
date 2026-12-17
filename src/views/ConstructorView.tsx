@@ -4,6 +4,7 @@ import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
 import { MonoSlider } from '../components/MonoSlider';
+import { SplitHandle } from '../components/SplitHandle';
 import { ToneCurveEditor } from '../components/ToneCurveEditor';
 import { parseCubeLut } from '../engine/cubeParser';
 import type { FilterParams, HSLBandKey } from '../types/filter';
@@ -92,11 +93,13 @@ export function ConstructorView() {
   const activePhotoId = useAppStore((s) => s.activePhotoId);
   const customPresets = useAppStore((s) => s.customPresets);
   const importedLuts = useAppStore((s) => s.importedLuts);
+  const settings = useAppStore((s) => s.settings);
 
   const updateActiveLabParams = useAppStore((s) => s.updateActiveLabParams);
   const resetActiveLabParams = useAppStore((s) => s.resetActiveLabParams);
   const saveCustomPreset = useAppStore((s) => s.saveCustomPreset);
   const addImportedLut = useAppStore((s) => s.addImportedLut);
+  const updateSettings = useAppStore((s) => s.updateSettings);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
 
   const [section, setSection] = useState<LabSection>('light');
@@ -105,12 +108,18 @@ export function ConstructorView() {
   const [hist, setHist] = useState<{ r: number[]; g: number[]; b: number[] } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [previewRatio, setPreviewRatio] = useState(settings.labPreviewRatio ?? 36);
   const [saveOpen, setSaveOpen] = useState(false);
   const [presetCode, setPresetCode] = useState('MY1');
   const [presetName, setPresetName] = useState('Мой пресет');
   const [presetAccent, setPresetAccent] = useState('#f59e0b');
   const [lutError, setLutError] = useState<string | null>(null);
   const lutInputRef = useRef<HTMLInputElement | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setPreviewRatio(settings.labPreviewRatio ?? 36);
+  }, [settings.labPreviewRatio]);
 
   const activePhoto = photos.find((p) => p.id === activePhotoId) ?? photos[0] ?? null;
 
@@ -158,7 +167,7 @@ export function ConstructorView() {
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0">
+    <div ref={viewRef} className="flex flex-col h-full min-h-0">
       <header className="mono-appbar">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold uppercase tracking-wider">Конструктор</span>
@@ -201,8 +210,11 @@ export function ConstructorView() {
         </div>
       </header>
 
-      {/* Live Preview + RGB Histogram */}
-      <div className="relative px-3 py-2 flex items-center justify-center shrink-0 h-[32%] min-h-[135px] max-h-[280px] overflow-hidden">
+      {/* Live Preview + RGB Histogram (resizable) */}
+      <div
+        style={{ height: `${previewRatio}%` }}
+        className="relative px-3 py-2 flex items-center justify-center shrink-0 min-h-[110px] overflow-hidden"
+      >
         <LiveCanvas
           photoId={activePhoto.id}
           source={activePhoto.previewSource}
@@ -284,6 +296,16 @@ export function ConstructorView() {
           </button>
         </div>
       </div>
+
+      <SplitHandle
+        containerRef={viewRef}
+        ratio={previewRatio}
+        minRatio={18}
+        maxRatio={68}
+        defaultRatio={36}
+        onChange={setPreviewRatio}
+        onCommit={(r) => updateSettings({ labPreviewRatio: r })}
+      />
 
       {/* Section Tabs */}
       <div className="px-2 py-1.5 border-y mono-border flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">

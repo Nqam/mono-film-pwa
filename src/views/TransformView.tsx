@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Download,
   FlipHorizontal,
@@ -61,6 +61,47 @@ const BORDER_COLORS = [
   '#bbf7d0',
 ];
 
+function getBaseCropDims(
+  aspectRatio: AspectRatioOption,
+  rotate90: 0 | 90 | 180 | 270,
+  photoW: number,
+  photoH: number,
+): { baseW: number; baseH: number } {
+  const ratioObj = RATIOS.find((r) => r.id === aspectRatio);
+  const ratio = ratioObj?.ratio ?? null;
+  if (!ratio) return { baseW: 1, baseH: 1 };
+  const swap = rotate90 === 90 || rotate90 === 270;
+  const imgW = swap ? photoH : photoW;
+  const imgH = swap ? photoW : photoH;
+  const imgRatio = imgW / Math.max(1, imgH);
+  if (imgRatio > ratio) {
+    return { baseW: ratio / imgRatio, baseH: 1 };
+  }
+  return { baseW: 1, baseH: imgRatio / ratio };
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function getTouchDistance(t1: Touch, t2: Touch): number {
+  return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+}
+
+interface CropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface CanvasBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 export function TransformView() {
   const photos = useAppStore((s) => s.photos);
   const activePhotoId = useAppStore((s) => s.activePhotoId);
@@ -76,14 +117,329 @@ export function TransformView() {
   const [subTab, setSubTab] = useState<SubTab>('crop');
   const [activeLayerId, setActiveLayerId] = useState<string | null>(null);
   const [isStraightening, setIsStraightening] = useState(false);
+  const [isCropping, setIsCropping] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
+  const [canvasBox, setCanvasBox] = useState<CanvasBox | null>(null);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const previewWrapRef = useRef<HTMLDivElement | null>(null);
   const draggingLayerRef = useRef<string | null>(null);
+  const pendingCropRef = useRef<CropRect | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const lastTapRef = useRef<{ at: number; x: number; y: number }>({ at: 0, x: 0, y: 0 });
 
   const activePhoto = photos.find((p) => p.id === activePhotoId) ?? photos[0] ?? null;
+
+  const cropStateRef = useRef({ subTab, activePhoto, updateActiveTransform });
+  cropStateRef.current = { subTab, activePhoto, updateActiveTransform };
+
+  const flushPendingCrop = () => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    const next = pendingCropRef.current;
+    if (next) {
+      pendingCropRef.current = null;
+      cropStateRef.current.updateActiveTransform((prev) => ({
+        ...prev,
+        crop: next,
+      }));
+    }
+  };
+
+  const scheduleCropUpdate = (next: CropRect) => {
+    pendingCropRef.current = next;
+    if (rafIdRef.current === null) {
+      rafIdRef.current = window.requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        const c = pendingCropRef.current;
+        if (c) {
+          pendingCropRef.current = null;
+          cropStateRef.current.updateActiveTransform((prev) => ({
+            ...prev,
+            crop: c,
+          }));
+        }
+      });
+    }
+  };
+
+  const toggleCropZoomAt = (clientX: number, clientY: number) => {
+    const { activePhoto: photo, updateActiveTransform: updateTr } = cropStateRef.current;
+    const wrap = previewWrapRef.current;
+    if (!photo || !wrap) return;
+    const cv = wrap.querySelector('canvas');
+    const rect = cv ? cv.getBoundingClientRect() : wrap.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const { baseW, baseH } = getBaseCropDims(
+      photo.transform.aspectRatio,
+      photo.transform.rotate90,
+      photo.width,
+      photo.height,
+    );
+    const curZoom = baseW / Math.max(0.05, photo.transform.crop.w);
+    if (curZoom > 1.2) {
+      scheduleCropUpdate({
+        x: (1 - baseW) / 2,
+        y: (1 - baseH) / 2,
+        w: baseW,
+        h: baseH,
+      });
+      return;
+    }
+    const u = clamp((clientX - rect.left) / rect.width, 0, 1);
+    const v = clamp((clientY - rect.top) / rect.height, 0, 1);
+    const focusX = photo.transform.crop.x + u * photo.transform.crop.w;
+    const focusY = photo.transform.crop.y + v * photo.transform.crop.h;
+    const targetZoom = 2;
+    const nw = baseW / targetZoom;
+    const nh = baseH / targetZoom;
+    updateTr((prev) => ({
+      ...prev,
+      crop: {
+        x: clamp(focusX - u * nw, 0, 1 - nw),
+        y: clamp(focusY - v * nh, 0, 1 - nh),
+        w: nw,
+        h: nh,
+      },
+    }));
+  };
+
+  // Track rendered canvas bounds for crisp crop frame / grid overlays
+  useEffect(() => {
+    const wrap = previewWrapRef.current;
+    if (!wrap) return;
+    const measure = () => {
+      const wrapRect = wrap.getBoundingClientRect();
+      const cv = wrap.querySelector('canvas');
+      if (!cv) {
+        setCanvasBox(null);
+        return;
+      }
+      const cvRect = cv.getBoundingClientRect();
+      if (cvRect.width <= 0 || cvRect.height <= 0) return;
+      setCanvasBox({
+        left: cvRect.left - wrapRect.left,
+        top: cvRect.top - wrapRect.top,
+        width: cvRect.width,
+        height: cvRect.height,
+      });
+    };
+    measure();
+    const raf = window.requestAnimationFrame(measure);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (ro) {
+      ro.observe(wrap);
+      const cv = wrap.querySelector('canvas');
+      if (cv) ro.observe(cv);
+    }
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+    };
+  }, [subTab, activePhoto?.id, activePhoto?.transform, activePhoto?.previewSource]);
+
+  // Direct touch pinch-to-zoom, 1-finger pan, double-tap, and mouse wheel zoom in Crop mode
+  useEffect(() => {
+    const wrap = previewWrapRef.current;
+    if (!wrap || subTab !== 'crop') return;
+
+    type Gesture =
+      | {
+          mode: 'pan';
+          startX: number;
+          startY: number;
+          startCrop: CropRect;
+          rect: DOMRect;
+        }
+      | {
+          mode: 'pinch';
+          startDist: number;
+          startCrop: CropRect;
+          rect: DOMRect;
+          imgFocusX: number;
+          imgFocusY: number;
+        };
+
+    let gesture: Gesture | null = null;
+    let moved = false;
+
+    const getRect = (): DOMRect | null => {
+      const cv = wrap.querySelector('canvas');
+      const r = cv ? cv.getBoundingClientRect() : wrap.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? r : null;
+    };
+
+    const startPan = (t: Touch) => {
+      const photo = cropStateRef.current.activePhoto;
+      const rect = getRect();
+      if (!photo || !rect) return;
+      gesture = {
+        mode: 'pan',
+        startX: t.clientX,
+        startY: t.clientY,
+        startCrop: { ...photo.transform.crop },
+        rect,
+      };
+    };
+
+    const startPinch = (t1: Touch, t2: Touch) => {
+      const photo = cropStateRef.current.activePhoto;
+      const rect = getRect();
+      if (!photo || !rect) return;
+      const midX = (t1.clientX + t2.clientX) / 2;
+      const midY = (t1.clientY + t2.clientY) / 2;
+      const u = clamp((midX - rect.left) / rect.width, 0, 1);
+      const v = clamp((midY - rect.top) / rect.height, 0, 1);
+      const sc = photo.transform.crop;
+      gesture = {
+        mode: 'pinch',
+        startDist: Math.max(10, getTouchDistance(t1, t2)),
+        startCrop: { ...sc },
+        rect,
+        imgFocusX: sc.x + u * sc.w,
+        imgFocusY: sc.y + v * sc.h,
+      };
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('button')) return;
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        moved = true;
+        setIsCropping(true);
+        startPinch(e.touches[0], e.touches[1]);
+        return;
+      }
+      if (e.touches.length === 1) {
+        moved = false;
+        const t = e.touches[0];
+        const now = Date.now();
+        const last = lastTapRef.current;
+        if (now - last.at < 280 && Math.hypot(t.clientX - last.x, t.clientY - last.y) < 24) {
+          e.preventDefault();
+          lastTapRef.current = { at: 0, x: 0, y: 0 };
+          toggleCropZoomAt(t.clientX, t.clientY);
+          gesture = null;
+          return;
+        }
+        lastTapRef.current = { at: now, x: t.clientX, y: t.clientY };
+        startPan(t);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!gesture) return;
+      const photo = cropStateRef.current.activePhoto;
+      if (!photo) return;
+      if (gesture.mode === 'pinch' && e.touches.length >= 2) {
+        e.preventDefault();
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const curDist = Math.max(10, getTouchDistance(t1, t2));
+        const scaleFactor = curDist / gesture.startDist;
+        const { baseW, baseH } = getBaseCropDims(
+          photo.transform.aspectRatio,
+          photo.transform.rotate90,
+          photo.width,
+          photo.height,
+        );
+        const startZoom = baseW / Math.max(0.05, gesture.startCrop.w);
+        const nextZoom = clamp(startZoom * scaleFactor, 1, 4);
+        const nw = baseW / nextZoom;
+        const nh = baseH / nextZoom;
+        const midX = (t1.clientX + t2.clientX) / 2;
+        const midY = (t1.clientY + t2.clientY) / 2;
+        const curU = clamp((midX - gesture.rect.left) / gesture.rect.width, 0, 1);
+        const curV = clamp((midY - gesture.rect.top) / gesture.rect.height, 0, 1);
+        scheduleCropUpdate({
+          x: clamp(gesture.imgFocusX - curU * nw, 0, 1 - nw),
+          y: clamp(gesture.imgFocusY - curV * nh, 0, 1 - nh),
+          w: nw,
+          h: nh,
+        });
+        return;
+      }
+      if (gesture.mode === 'pan' && e.touches.length === 1) {
+        const t = e.touches[0];
+        const dx = t.clientX - gesture.startX;
+        const dy = t.clientY - gesture.startY;
+        if (!moved && Math.hypot(dx, dy) > 4) {
+          moved = true;
+          setIsCropping(true);
+        }
+        if (moved) {
+          e.preventDefault();
+          const sc = gesture.startCrop;
+          scheduleCropUpdate({
+            x: clamp(sc.x - (dx / gesture.rect.width) * sc.w, 0, 1 - sc.w),
+            y: clamp(sc.y - (dy / gesture.rect.height) * sc.h, 0, 1 - sc.h),
+            w: sc.w,
+            h: sc.h,
+          });
+        }
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        flushPendingCrop();
+        startPan(e.touches[0]);
+        return;
+      }
+      if (e.touches.length === 0) {
+        flushPendingCrop();
+        gesture = null;
+        moved = false;
+        setIsCropping(false);
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const photo = cropStateRef.current.activePhoto;
+      const rect = getRect();
+      if (!photo || !rect) return;
+      e.preventDefault();
+      const { baseW, baseH } = getBaseCropDims(
+        photo.transform.aspectRatio,
+        photo.transform.rotate90,
+        photo.width,
+        photo.height,
+      );
+      const sc = pendingCropRef.current ?? photo.transform.crop;
+      const curZoom = baseW / Math.max(0.05, sc.w);
+      const nextZoom = clamp(curZoom * (1 - e.deltaY * 0.002), 1, 4);
+      const nw = baseW / nextZoom;
+      const nh = baseH / nextZoom;
+      const u = clamp((e.clientX - rect.left) / rect.width, 0, 1);
+      const v = clamp((e.clientY - rect.top) / rect.height, 0, 1);
+      const focusX = sc.x + u * sc.w;
+      const focusY = sc.y + v * sc.h;
+      scheduleCropUpdate({
+        x: clamp(focusX - u * nw, 0, 1 - nw),
+        y: clamp(focusY - v * nh, 0, 1 - nh),
+        w: nw,
+        h: nh,
+      });
+    };
+
+    wrap.addEventListener('touchstart', onTouchStart, { passive: false });
+    wrap.addEventListener('touchmove', onTouchMove, { passive: false });
+    wrap.addEventListener('touchend', onTouchEnd);
+    wrap.addEventListener('touchcancel', onTouchEnd);
+    wrap.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      wrap.removeEventListener('touchstart', onTouchStart);
+      wrap.removeEventListener('touchmove', onTouchMove);
+      wrap.removeEventListener('touchend', onTouchEnd);
+      wrap.removeEventListener('touchcancel', onTouchEnd);
+      wrap.removeEventListener('wheel', onWheel);
+      flushPendingCrop();
+      setIsCropping(false);
+    };
+  }, [subTab]);
 
   if (!activePhoto) {
     return (
@@ -109,35 +465,81 @@ export function TransformView() {
   const activeLayer =
     tr.textLayers.find((l) => l.id === activeLayerId) ?? tr.textLayers[0] ?? null;
 
-  const applyAspectRatio = (opt: AspectRatioOption, ratio: number | null) => {
-    if (!ratio) {
-      updateActiveTransform((prev) => ({
-        ...prev,
-        aspectRatio: opt,
-        crop: { x: 0, y: 0, w: 1, h: 1 },
-      }));
-      return;
-    }
+  const { baseW, baseH } = getBaseCropDims(
+    tr.aspectRatio,
+    tr.rotate90,
+    activePhoto.width,
+    activePhoto.height,
+  );
+  const cropZoom = clamp(baseW / Math.max(0.05, tr.crop.w), 1, 4);
+  const isFrameModified =
+    tr.rotate90 !== 0 ||
+    tr.straighten !== 0 ||
+    tr.flipH ||
+    tr.flipV ||
+    tr.aspectRatio !== 'free' ||
+    tr.crop.w < 0.999 ||
+    tr.crop.h < 0.999 ||
+    tr.crop.x > 0.001 ||
+    tr.crop.y > 0.001;
 
-    const swap = tr.rotate90 === 90 || tr.rotate90 === 270;
-    const imgW = swap ? activePhoto.height : activePhoto.width;
-    const imgH = swap ? activePhoto.width : activePhoto.height;
-    const imgRatio = imgW / Math.max(1, imgH);
-
-    let cw = 1;
-    let ch = 1;
-    if (imgRatio > ratio) {
-      cw = ratio / imgRatio;
-      ch = 1;
-    } else {
-      cw = 1;
-      ch = imgRatio / ratio;
-    }
+  const applyAspectRatio = (opt: AspectRatioOption, _ratio: number | null) => {
+    const { baseW: cw, baseH: ch } = getBaseCropDims(
+      opt,
+      tr.rotate90,
+      activePhoto.width,
+      activePhoto.height,
+    );
     updateActiveTransform((prev) => ({
       ...prev,
       aspectRatio: opt,
       crop: { x: (1 - cw) / 2, y: (1 - ch) / 2, w: cw, h: ch },
     }));
+  };
+
+  const resetCropOnly = () => {
+    updateActiveTransform((prev) => ({
+      ...prev,
+      crop: { x: (1 - baseW) / 2, y: (1 - baseH) / 2, w: baseW, h: baseH },
+    }));
+  };
+
+  const handleCropMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (subTab !== 'crop' || e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest('button')) return;
+    const rect = getCanvasRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startCrop: CropRect = { ...tr.crop };
+    let dragging = false;
+
+    const onMove = (mv: MouseEvent) => {
+      const dx = mv.clientX - startX;
+      const dy = mv.clientY - startY;
+      if (!dragging && Math.hypot(dx, dy) > 3) {
+        dragging = true;
+        setIsCropping(true);
+      }
+      if (!dragging) return;
+      scheduleCropUpdate({
+        x: clamp(startCrop.x - (dx / rect.width) * startCrop.w, 0, 1 - startCrop.w),
+        y: clamp(startCrop.y - (dy / rect.height) * startCrop.h, 0, 1 - startCrop.h),
+        w: startCrop.w,
+        h: startCrop.h,
+      });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      flushPendingCrop();
+      setIsCropping(false);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
   };
 
   const addTextLayer = () => {
@@ -225,10 +627,20 @@ export function TransformView() {
         </button>
       </header>
 
-      {/* Preview Area with Drag Support for Text */}
+      {/* Preview Area with Direct Touch Crop / Drag Support for Text */}
       <div
         ref={previewWrapRef}
-        className="relative px-4 py-2 flex items-center justify-center shrink-0 h-[34%] min-h-[140px] max-h-[300px] touch-none"
+        className={`relative flex items-center justify-center touch-none ${
+          subTab === 'crop'
+            ? 'flex-1 min-h-[260px] px-3 py-2 cursor-grab active:cursor-grabbing'
+            : 'shrink-0 h-[36%] min-h-[150px] max-h-[300px] px-4 py-2'
+        }`}
+        onMouseDown={handleCropMouseDown}
+        onDoubleClick={(e) => {
+          if (subTab !== 'crop') return;
+          if ((e.target as HTMLElement | null)?.closest('button')) return;
+          toggleCropZoomAt(e.clientX, e.clientY);
+        }}
         onPointerMove={handleDragText}
         onPointerUp={() => {
           draggingLayerRef.current = null;
@@ -244,7 +656,7 @@ export function TransformView() {
           intensity={activePhoto.intensity}
           transform={tr}
           lut={activeLut}
-          enableBeforeAfter={subTab !== 'text'}
+          enableBeforeAfter={subTab === 'border'}
         />
 
         {/* Fullscreen Button (top-right) */}
@@ -258,19 +670,70 @@ export function TransformView() {
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
 
+        {/* Crisp Crop Frame & Corner Brackets in Crop Mode */}
+        {subTab === 'crop' && canvasBox && (() => {
+          const showHorizonGrid = isStraightening || tr.straighten !== 0 || showGrid;
+          return (
+            <div
+              style={{
+                left: `${canvasBox.left}px`,
+                top: `${canvasBox.top}px`,
+                width: `${canvasBox.width}px`,
+                height: `${canvasBox.height}px`,
+              }}
+              className="absolute pointer-events-none border border-white/40"
+            >
+              {/* Corner brackets */}
+              <div className="absolute -top-[1px] -left-[1px] w-4 h-4 border-t-2 border-l-2 border-white" />
+              <div className="absolute -top-[1px] -right-[1px] w-4 h-4 border-t-2 border-r-2 border-white" />
+              <div className="absolute -bottom-[1px] -left-[1px] w-4 h-4 border-b-2 border-l-2 border-white" />
+              <div className="absolute -bottom-[1px] -right-[1px] w-4 h-4 border-b-2 border-r-2 border-white" />
+
+              {/* Rule-of-Thirds grid while actively panning/pinching */}
+              {isCropping && !showHorizonGrid && (
+                <>
+                  <div className="absolute inset-x-0 top-1/3 h-[1px] bg-white/45 shadow-[0_0_1px_rgba(0,0,0,0.75)]" />
+                  <div className="absolute inset-x-0 top-2/3 h-[1px] bg-white/45 shadow-[0_0_1px_rgba(0,0,0,0.75)]" />
+                  <div className="absolute inset-y-0 left-1/3 w-[1px] bg-white/45 shadow-[0_0_1px_rgba(0,0,0,0.75)]" />
+                  <div className="absolute inset-y-0 left-2/3 w-[1px] bg-white/45 shadow-[0_0_1px_rgba(0,0,0,0.75)]" />
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Floating Crop Zoom Pill / Gesture Hint */}
+        {subTab === 'crop' && (
+          <div className="absolute bottom-3 left-3 flex items-center gap-1.5">
+            {cropZoom > 1.01 ? (
+              <div className="px-2.5 py-1 rounded-full bg-black/75 backdrop-blur border border-white/20 text-white text-[10px] font-mono flex items-center gap-2">
+                <span>{cropZoom.toFixed(1)}×</span>
+                <button
+                  type="button"
+                  onClick={resetCropOnly}
+                  className="text-amber-300 underline font-sans font-medium"
+                >
+                  Сброс
+                </button>
+              </div>
+            ) : (
+              <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur border border-white/15 text-white/85 text-[10px] pointer-events-none">
+                Щипок — масштаб · Палец — сдвиг
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Horizontal & Vertical Horizon Alignment Grid */}
         {subTab === 'crop' && (isStraightening || tr.straighten !== 0 || showGrid) && (() => {
-          const wrapRect = previewWrapRef.current?.getBoundingClientRect();
-          const canvasRect = previewWrapRef.current?.querySelector('canvas')?.getBoundingClientRect();
-          const styleObj: React.CSSProperties =
-            wrapRect && canvasRect && canvasRect.width > 0
-              ? {
-                  left: `${canvasRect.left - wrapRect.left}px`,
-                  top: `${canvasRect.top - wrapRect.top}px`,
-                  width: `${canvasRect.width}px`,
-                  height: `${canvasRect.height}px`,
-                }
-              : { inset: '8px 16px' };
+          const styleObj: React.CSSProperties = canvasBox
+            ? {
+                left: `${canvasBox.left}px`,
+                top: `${canvasBox.top}px`,
+                width: `${canvasBox.width}px`,
+                height: `${canvasBox.height}px`,
+              }
+            : { inset: '8px 16px' };
           const level = tr.straighten === 0;
           return (
             <div style={styleObj} className="absolute pointer-events-none overflow-hidden">
@@ -362,7 +825,13 @@ export function TransformView() {
       </div>
 
       {/* Controls */}
-      <div className="flex-1 overflow-y-auto no-scrollbar px-5 py-3 pb-6 space-y-3">
+      <div
+        className={
+          subTab === 'crop'
+            ? 'shrink-0 max-h-[42%] overflow-y-auto no-scrollbar px-4 py-2.5 pb-4 space-y-2.5'
+            : 'flex-1 overflow-y-auto no-scrollbar px-5 py-3 pb-6 space-y-3'
+        }
+      >
         {subTab === 'crop' && (
           <>
             <div className="flex items-center justify-between gap-1 overflow-x-auto no-scrollbar">
@@ -386,12 +855,25 @@ export function TransformView() {
               <button
                 type="button"
                 onClick={() =>
-                  updateActiveTransform((prev) => ({
-                    ...prev,
-                    rotate90: (((prev.rotate90 + 90) % 360) as 0 | 90 | 180 | 270),
-                  }))
+                  updateActiveTransform((prev) => {
+                    const nextRot = ((prev.rotate90 + 90) % 360) as 0 | 90 | 180 | 270;
+                    if (prev.aspectRatio !== 'free') {
+                      const { baseW: cw, baseH: ch } = getBaseCropDims(
+                        prev.aspectRatio,
+                        nextRot,
+                        activePhoto.width,
+                        activePhoto.height,
+                      );
+                      return {
+                        ...prev,
+                        rotate90: nextRot,
+                        crop: { x: (1 - cw) / 2, y: (1 - ch) / 2, w: cw, h: ch },
+                      };
+                    }
+                    return { ...prev, rotate90: nextRot };
+                  })
                 }
-                className="py-2 rounded-lg border mono-border mono-surface flex flex-col items-center gap-1"
+                className="py-1.5 rounded-lg border mono-border mono-surface flex flex-col items-center gap-0.5"
               >
                 <RotateCw className="w-4 h-4" />
                 <span>90°</span>
@@ -401,7 +883,7 @@ export function TransformView() {
                 onClick={() =>
                   updateActiveTransform((prev) => ({ ...prev, flipH: !prev.flipH }))
                 }
-                className={`py-2 rounded-lg border mono-surface flex flex-col items-center gap-1 ${
+                className={`py-1.5 rounded-lg border mono-surface flex flex-col items-center gap-0.5 ${
                   tr.flipH ? 'border-amber-400 text-amber-400' : 'mono-border'
                 }`}
               >
@@ -413,7 +895,7 @@ export function TransformView() {
                 onClick={() =>
                   updateActiveTransform((prev) => ({ ...prev, flipV: !prev.flipV }))
                 }
-                className={`py-2 rounded-lg border mono-surface flex flex-col items-center gap-1 ${
+                className={`py-1.5 rounded-lg border mono-surface flex flex-col items-center gap-0.5 ${
                   tr.flipV ? 'border-amber-400 text-amber-400' : 'mono-border'
                 }`}
               >
@@ -425,7 +907,7 @@ export function TransformView() {
                 onClick={() =>
                   updateActiveLabParams((prev) => ({ ...prev, invert: !prev.invert }))
                 }
-                className={`py-2 rounded-lg border mono-surface flex flex-col items-center gap-1 ${
+                className={`py-1.5 rounded-lg border mono-surface flex flex-col items-center gap-0.5 ${
                   params.invert ? 'border-rose-400 text-rose-400' : 'mono-border'
                 }`}
               >
@@ -448,7 +930,28 @@ export function TransformView() {
                     Сетка
                   </button>
                 </div>
-                <span className="font-mono mono-muted">{tr.straighten}°</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono mono-muted">{tr.straighten}°</span>
+                  {isFrameModified && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveTransform((prev) => ({
+                          ...prev,
+                          rotate90: 0,
+                          straighten: 0,
+                          flipH: false,
+                          flipV: false,
+                          aspectRatio: 'free',
+                          crop: { x: 0, y: 0, w: 1, h: 1 },
+                        }))
+                      }
+                      className="text-[10px] mono-muted underline"
+                    >
+                      Сброс кадра
+                    </button>
+                  )}
+                </div>
               </div>
               <MonoSlider
                 min={-45}
@@ -465,123 +968,6 @@ export function TransformView() {
                 ariaLabel="Выравнивание горизонта"
               />
             </div>
-
-            <div className="space-y-1">
-              <div className="flex justify-between text-[11px]">
-                <span>Масштаб обрезки</span>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono mono-muted">
-                    {Math.round((1 / Math.max(0.4, Math.max(tr.crop.w, tr.crop.h))) * 100)}%
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateActiveTransform((prev) => ({
-                        ...prev,
-                        rotate90: 0,
-                        straighten: 0,
-                        flipH: false,
-                        flipV: false,
-                        aspectRatio: 'free',
-                        crop: { x: 0, y: 0, w: 1, h: 1 },
-                      }))
-                    }
-                    className="text-[10px] mono-muted underline"
-                  >
-                    Сброс кадра
-                  </button>
-                </div>
-              </div>
-              <MonoSlider
-                min={100}
-                max={250}
-                value={Math.round((1 / Math.max(0.4, Math.max(tr.crop.w, tr.crop.h))) * 100)}
-                defaultValue={100}
-                onChange={(zoomPct) => {
-                  const factor = 100 / zoomPct;
-                  const ratioObj = RATIOS.find((r) => r.id === tr.aspectRatio);
-                  let baseW = 1;
-                  let baseH = 1;
-                  if (ratioObj?.ratio) {
-                    const swap = tr.rotate90 === 90 || tr.rotate90 === 270;
-                    const imgW = swap ? activePhoto.height : activePhoto.width;
-                    const imgH = swap ? activePhoto.width : activePhoto.height;
-                    const imgRatio = imgW / Math.max(1, imgH);
-                    if (imgRatio > ratioObj.ratio) {
-                      baseW = ratioObj.ratio / imgRatio;
-                    } else {
-                      baseH = imgRatio / ratioObj.ratio;
-                    }
-                  }
-                  const nw = Math.max(0.25, Math.min(1, baseW * factor));
-                  const nh = Math.max(0.25, Math.min(1, baseH * factor));
-                  const cx = tr.crop.x + tr.crop.w / 2;
-                  const cy = tr.crop.y + tr.crop.h / 2;
-                  updateActiveTransform((prev) => ({
-                    ...prev,
-                    crop: {
-                      w: nw,
-                      h: nh,
-                      x: Math.max(0, Math.min(1 - nw, cx - nw / 2)),
-                      y: Math.max(0, Math.min(1 - nh, cy - nh / 2)),
-                    },
-                  }));
-                }}
-                onReset={() => {
-                  const ratioObj = RATIOS.find((r) => r.id === tr.aspectRatio);
-                  applyAspectRatio(tr.aspectRatio, ratioObj?.ratio ?? null);
-                }}
-                ariaLabel="Масштаб обрезки"
-              />
-            </div>
-
-            {(tr.crop.w < 0.99 || tr.crop.h < 0.99) && (
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px] mono-muted">
-                  <span>Сдвиг области (X / Y)</span>
-                </div>
-                <div className="space-y-1">
-                  <MonoSlider
-                    min={0}
-                    max={Math.max(1, Math.round((1 - tr.crop.w) * 100))}
-                    value={Math.round(tr.crop.x * 100)}
-                    defaultValue={Math.round(((1 - tr.crop.w) / 2) * 100)}
-                    onChange={(v) =>
-                      updateActiveTransform((prev) => ({
-                        ...prev,
-                        crop: { ...prev.crop, x: Math.min(1 - prev.crop.w, v / 100) },
-                      }))
-                    }
-                    onReset={() =>
-                      updateActiveTransform((prev) => ({
-                        ...prev,
-                        crop: { ...prev.crop, x: (1 - prev.crop.w) / 2 },
-                      }))
-                    }
-                    ariaLabel="Сдвиг кадра X"
-                  />
-                  <MonoSlider
-                    min={0}
-                    max={Math.max(1, Math.round((1 - tr.crop.h) * 100))}
-                    value={Math.round(tr.crop.y * 100)}
-                    defaultValue={Math.round(((1 - tr.crop.h) / 2) * 100)}
-                    onChange={(v) =>
-                      updateActiveTransform((prev) => ({
-                        ...prev,
-                        crop: { ...prev.crop, y: Math.min(1 - prev.crop.h, v / 100) },
-                      }))
-                    }
-                    onReset={() =>
-                      updateActiveTransform((prev) => ({
-                        ...prev,
-                        crop: { ...prev.crop, y: (1 - prev.crop.h) / 2 },
-                      }))
-                    }
-                    ariaLabel="Сдвиг кадра Y"
-                  />
-                </div>
-              </div>
-            )}
           </>
         )}
 

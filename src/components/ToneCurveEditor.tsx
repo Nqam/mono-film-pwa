@@ -10,7 +10,7 @@ interface ToneCurveEditorProps {
 }
 
 const CHANNELS: Array<{ key: ChannelKey; label: string; color: string }> = [
-  { key: 'rgb', label: 'RGB', color: '#f5f5f5' },
+  { key: 'rgb', label: 'RGB', color: 'var(--mono-fg)' },
   { key: 'r', label: 'R', color: '#ef4444' },
   { key: 'g', label: 'G', color: '#22c55e' },
   { key: 'b', label: 'B', color: '#3b82f6' },
@@ -21,6 +21,8 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const lastTapRef = useRef<{ idx: number; time: number }>({ idx: -1, time: 0 });
+  const activePointerIdRef = useRef<number | null>(null);
+  const dragMovedRef = useRef(false);
 
   const pts = [...curves[channel]].sort((a, b) => a.x - b.x);
   const lut = buildCurveLut(pts);
@@ -34,8 +36,9 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
   }
   pathPoints.push(`200,${((1 - lut[255] / 255) * 200).toFixed(1)}`);
 
-  const toNormalized = (clientX: number, clientY: number): CurvePoint => {
-    const rect = svgRef.current!.getBoundingClientRect();
+  const toNormalized = (clientX: number, clientY: number): CurvePoint | null => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return null;
     const x = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const y = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
     return { x, y };
@@ -49,10 +52,21 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
   };
 
   const handleSvgPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (activePointerIdRef.current !== null) return;
     const target = e.target as SVGElement;
     if (target.dataset.ptIndex !== undefined) return;
     const raw = toNormalized(e.clientX, e.clientY);
-    const pt = { x: Math.max(0.04, Math.min(0.96, raw.x)), y: raw.y };
+    if (!raw) return;
+    activePointerIdRef.current = e.pointerId;
+    dragMovedRef.current = false;
+    const clampedX = Math.max(0.04, Math.min(0.96, raw.x));
+    const nearbyIdx = pts.findIndex((p) => Math.abs(p.x - clampedX) < 0.03);
+    if (nearbyIdx !== -1) {
+      setDragIndex(nearbyIdx);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      return;
+    }
+    const pt = { x: clampedX, y: raw.y };
     const next = [...pts, pt].sort((a, b) => a.x - b.x);
     const newIdx = next.findIndex((p) => p === pt);
     updateChannelPoints(next);
@@ -61,21 +75,32 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (dragIndex === null) return;
+    if (dragIndex === null || activePointerIdRef.current !== e.pointerId) return;
     const pt = toNormalized(e.clientX, e.clientY);
+    if (!pt) return;
+    dragMovedRef.current = true;
+    lastTapRef.current = { idx: -1, time: 0 };
     const next = pts.map((p, idx) => {
       if (idx !== dragIndex) return p;
       const minX = idx === 0 ? 0 : pts[idx - 1].x + 0.02;
       const maxX = idx === pts.length - 1 ? 1 : pts[idx + 1].x - 0.02;
+      const nextX =
+        idx === 0
+          ? 0
+          : idx === pts.length - 1
+            ? 1
+            : minX <= maxX
+              ? Math.max(minX, Math.min(maxX, pt.x))
+              : p.x;
       return {
-        x: idx === 0 ? 0 : idx === pts.length - 1 ? 1 : Math.max(minX, Math.min(maxX, pt.x)),
+        x: nextX,
         y: pt.y,
       };
     });
     updateChannelPoints(next);
   };
 
-  const activeColor = CHANNELS.find((c) => c.key === channel)?.color ?? '#ffffff';
+  const activeColor = CHANNELS.find((c) => c.key === channel)?.color ?? 'var(--mono-fg)';
 
   return (
     <div className="space-y-2">
@@ -85,7 +110,12 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
             <button
               key={c.key}
               type="button"
-              onClick={() => setChannel(c.key)}
+              onClick={() => {
+                setChannel(c.key);
+                setDragIndex(null);
+                activePointerIdRef.current = null;
+                lastTapRef.current = { idx: -1, time: 0 };
+              }}
               className={`px-2 py-1 rounded-full text-[10px] font-mono border flex items-center gap-1 ${
                 channel === c.key ? 'mono-inv font-semibold border-transparent' : 'mono-border mono-muted'
               }`}
@@ -132,8 +162,14 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
           className="w-full max-w-[230px] aspect-square rounded-lg border mono-border mono-surface touch-none select-none"
           onPointerDown={handleSvgPointerDown}
           onPointerMove={handlePointerMove}
-          onPointerUp={() => setDragIndex(null)}
-          onPointerCancel={() => setDragIndex(null)}
+          onPointerUp={() => {
+            setDragIndex(null);
+            activePointerIdRef.current = null;
+          }}
+          onPointerCancel={() => {
+            setDragIndex(null);
+            activePointerIdRef.current = null;
+          }}
         >
           {/* 4x4 grid */}
           {[50, 100, 150].map((v) => (
@@ -162,18 +198,23 @@ export function ToneCurveEditor({ curves, onChange }: ToneCurveEditorProps) {
                 className="cursor-grab"
                 onPointerDown={(e) => {
                   e.stopPropagation();
+                  if (activePointerIdRef.current !== null) return;
                   const now = Date.now();
                   if (
                     idx > 0 &&
                     idx < pts.length - 1 &&
+                    !dragMovedRef.current &&
                     lastTapRef.current.idx === idx &&
                     now - lastTapRef.current.time < 320
                   ) {
                     updateChannelPoints(pts.filter((_, i) => i !== idx));
                     lastTapRef.current = { idx: -1, time: 0 };
                     setDragIndex(null);
+                    activePointerIdRef.current = null;
                     return;
                   }
+                  activePointerIdRef.current = e.pointerId;
+                  dragMovedRef.current = false;
                   lastTapRef.current = { idx, time: now };
                   setDragIndex(idx);
                   svgRef.current?.setPointerCapture(e.pointerId);

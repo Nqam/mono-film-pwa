@@ -37,7 +37,11 @@ export function LiveCanvas({
   const offscreenRef = useRef<HTMLCanvasElement | null>(null);
   const histTimerRef = useRef<number | null>(null);
   const lastHistAtRef = useRef<number>(0);
+  const onHistogramRef = useRef(onHistogram);
+  onHistogramRef.current = onHistogram;
+  const mouseCleanupRef = useRef<(() => void) | null>(null);
   const [showOriginal, setShowOriginal] = useState(false);
+  const [gradedVersion, setGradedVersion] = useState(0);
 
   const zoomStateRef = useRef({ zoom, pan, onZoomPanChange, enableBeforeAfter });
   zoomStateRef.current = { zoom, pan, onZoomPanChange, enableBeforeAfter };
@@ -45,24 +49,46 @@ export function LiveCanvas({
   const clampPan = (z: number, p: { x: number; y: number }) => {
     if (z <= 1.02 || !wrapRef.current) return { x: 0, y: 0 };
     const rect = wrapRef.current.getBoundingClientRect();
-    const maxX = (rect.width * (z - 1)) / 2;
-    const maxY = (rect.height * (z - 1)) / 2;
+    const cv = canvasRef.current;
+    const baseW = cv && cv.offsetWidth > 0 ? cv.offsetWidth : rect.width;
+    const baseH = cv && cv.offsetHeight > 0 ? cv.offsetHeight : rect.height;
+    const maxX = Math.max(0, (baseW * z - rect.width) / 2);
+    const maxY = Math.max(0, (baseH * z - rect.height) / 2);
     return {
       x: Math.max(-maxX, Math.min(maxX, p.x)),
       y: Math.max(-maxY, Math.min(maxY, p.y)),
     };
   };
 
+  // Reset hold-to-compare when switching photo or disabling before/after
   useEffect(() => {
-    const out = canvasRef.current;
-    if (!out) return;
+    setShowOriginal(false);
+  }, [photoId, enableBeforeAfter]);
 
+  // Cleanup offscreen grading buffer & any active mouse listeners on unmount
+  useEffect(() => {
+    return () => {
+      mouseCleanupRef.current?.();
+      if (offscreenRef.current) {
+        offscreenRef.current.width = 0;
+        offscreenRef.current.height = 0;
+        offscreenRef.current = null;
+      }
+      if (histTimerRef.current !== null) {
+        window.clearTimeout(histTimerRef.current);
+        histTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Pass 1: WebGL2 grade source -> offscreenRef (only when color/filter/photo changes)
+  useEffect(() => {
     const work = offscreenRef.current ?? document.createElement('canvas');
     offscreenRef.current = work;
 
     if (showOriginal) {
-      work.width = source.width;
-      work.height = source.height;
+      if (work.width !== source.width) work.width = source.width;
+      if (work.height !== source.height) work.height = source.height;
       work.getContext('2d')?.drawImage(source, 0, 0);
     } else {
       webglRenderer.renderTo2DCanvas(
@@ -75,23 +101,13 @@ export function LiveCanvas({
       );
     }
 
-    const finalCanvas = transform
-      ? compositeTransformAndText(work, transform)
-      : work;
+    setGradedVersion((v) => v + 1);
 
-    out.width = finalCanvas.width;
-    out.height = finalCanvas.height;
-    const outCtx = out.getContext('2d');
-    if (outCtx) {
-      outCtx.clearRect(0, 0, out.width, out.height);
-      outCtx.drawImage(finalCanvas, 0, 0);
-    }
-
-    if (onHistogram && !showOriginal) {
+    if (onHistogramRef.current && !showOriginal) {
       const now = performance.now();
       const emitHist = () => {
         lastHistAtRef.current = performance.now();
-        onHistogram(webglRenderer.computeHistogram(work));
+        onHistogramRef.current?.(webglRenderer.computeHistogram(work));
       };
       if (histTimerRef.current !== null) {
         window.clearTimeout(histTimerRef.current);
@@ -103,19 +119,36 @@ export function LiveCanvas({
         histTimerRef.current = window.setTimeout(emitHist, 120);
       }
     }
+  }, [photoId, source, params, intensity, lut, showOriginal]);
 
-    if (transform && finalCanvas !== work) {
-      finalCanvas.width = 1;
-      finalCanvas.height = 1;
+  // Emit histogram immediately when caller enables it after initial render
+  useEffect(() => {
+    if (onHistogram && !showOriginal && offscreenRef.current && offscreenRef.current.width > 1) {
+      onHistogram(webglRenderer.computeHistogram(offscreenRef.current));
+    }
+  }, [onHistogram, showOriginal]);
+
+  // Pass 2: Composite transform/border/text from graded buffer -> visible canvas
+  useEffect(() => {
+    const out = canvasRef.current;
+    const work = offscreenRef.current;
+    if (!out || !work || work.width <= 0 || work.height <= 0) return;
+
+    const finalCanvas = transform ? compositeTransformAndText(work, transform) : work;
+
+    if (out.width !== finalCanvas.width) out.width = finalCanvas.width;
+    if (out.height !== finalCanvas.height) out.height = finalCanvas.height;
+    const outCtx = out.getContext('2d');
+    if (outCtx) {
+      outCtx.clearRect(0, 0, out.width, out.height);
+      outCtx.drawImage(finalCanvas, 0, 0);
     }
 
-    return () => {
-      if (histTimerRef.current !== null) {
-        window.clearTimeout(histTimerRef.current);
-        histTimerRef.current = null;
-      }
-    };
-  }, [photoId, source, params, intensity, transform, lut, showOriginal, onHistogram]);
+    if (transform && finalCanvas !== work) {
+      finalCanvas.width = 0;
+      finalCanvas.height = 0;
+    }
+  }, [gradedVersion, transform]);
 
   // Pinch-to-zoom, pan, double-tap, and smart hold-to-compare
   useEffect(() => {
@@ -131,6 +164,8 @@ export function LiveCanvas({
     let isPinching = false;
     let isPanning = false;
     let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
 
     const clearHold = () => {
       if (holdTimer !== null) {
@@ -165,7 +200,7 @@ export function LiveCanvas({
 
         if (cb) {
           const now = Date.now();
-          if (now - lastTapTime < 260) {
+          if (now - lastTapTime < 260 && Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY) < 28) {
             clearHold();
             setShowOriginal(false);
             const nextZ = z > 1.2 ? 1 : 2.5;
@@ -174,6 +209,8 @@ export function LiveCanvas({
             return;
           }
           lastTapTime = now;
+          lastTapX = t.clientX;
+          lastTapY = t.clientY;
         }
 
         if (ba) {
@@ -218,20 +255,42 @@ export function LiveCanvas({
     const onTouchEnd = (e: TouchEvent) => {
       clearHold();
       setShowOriginal(false);
+      if (e.touches.length === 1 && isPinching) {
+        // Re-anchor pan smoothly when lifting one finger from a pinch
+        isPinching = false;
+        isPanning = false;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        startPan = { ...zoomStateRef.current.pan };
+        lastTapTime = 0;
+        return;
+      }
       if (e.touches.length < 2) isPinching = false;
       if (e.touches.length === 0) isPanning = false;
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const { zoom: z, pan: p, onZoomPanChange: cb } = zoomStateRef.current;
+      if (!cb) return;
+      e.preventDefault();
+      const normDelta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      const nextZ = Math.max(1, Math.min(5, z * Math.exp(-normDelta * 0.002)));
+      const nextP = nextZ <= 1.02 ? { x: 0, y: 0 } : clampPan(nextZ, p);
+      cb(Number(nextZ.toFixed(2)), nextP);
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: false });
     el.addEventListener('touchmove', onTouchMove, { passive: false });
     el.addEventListener('touchend', onTouchEnd, { passive: true });
     el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       clearHold();
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove);
       el.removeEventListener('touchend', onTouchEnd);
       el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('wheel', onWheel);
     };
   }, []);
 
@@ -239,16 +298,24 @@ export function LiveCanvas({
     if (e.button !== 0) return;
     if (onZoomPanChange && zoom > 1.01) {
       e.preventDefault();
+      mouseCleanupRef.current?.();
       const sx = e.clientX;
       const sy = e.clientY;
       const sp = { ...pan };
       const onMove = (mv: MouseEvent) => {
-        onZoomPanChange(zoom, clampPan(zoom, { x: sp.x + (mv.clientX - sx), y: sp.y + (mv.clientY - sy) }));
+        const cur = zoomStateRef.current;
+        if (!cur.onZoomPanChange) return;
+        cur.onZoomPanChange(
+          cur.zoom,
+          clampPan(cur.zoom, { x: sp.x + (mv.clientX - sx), y: sp.y + (mv.clientY - sy) }),
+        );
       };
       const onUp = () => {
         window.removeEventListener('mousemove', onMove);
         window.removeEventListener('mouseup', onUp);
+        mouseCleanupRef.current = null;
       };
+      mouseCleanupRef.current = onUp;
       window.addEventListener('mousemove', onMove);
       window.addEventListener('mouseup', onUp);
       return;
@@ -271,13 +338,6 @@ export function LiveCanvas({
         const nextZ = zoom > 1.2 ? 1 : 2.5;
         onZoomPanChange(nextZ, { x: 0, y: 0 });
       }}
-      onWheel={(e) => {
-        if (!onZoomPanChange) return;
-        e.preventDefault();
-        const nextZ = Math.max(1, Math.min(5, zoom - e.deltaY * 0.0025));
-        const nextP = nextZ <= 1.02 ? { x: 0, y: 0 } : clampPan(nextZ, pan);
-        onZoomPanChange(Number(nextZ.toFixed(2)), nextP);
-      }}
     >
       <canvas
         ref={canvasRef}
@@ -289,7 +349,7 @@ export function LiveCanvas({
         className={`max-w-full max-h-full object-contain rounded-sm transition-opacity ${className}`}
       />
       {enableBeforeAfter && showOriginal && (
-        <span className="absolute top-2 left-2 px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider rounded bg-black/75 text-white border border-white/20 pointer-events-none">
+        <span className="absolute top-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-wider rounded bg-black/75 text-white border border-white/20 pointer-events-none">
           Оригинал
         </span>
       )}

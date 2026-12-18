@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Layers, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
-import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
+import { useAppStore } from '../store/useAppStore';
 import { webglRenderer } from '../engine/webglRenderer';
-import type { PhotoItem } from '../types/filter';
+import { compositeTransformAndText, isIdentityTransform } from '../engine/transformCompositor';
+import type { FilterParams, ImportedLut, PhotoItem } from '../types/filter';
 
-function StudioPhotoCard({
+const StudioPhotoCard = memo(function StudioPhotoCard({
   photo,
+  params,
+  lut,
   selected,
   selectMode,
   badgeCode,
@@ -14,37 +17,55 @@ function StudioPhotoCard({
   onTap,
 }: {
   photo: PhotoItem;
+  params: FilterParams;
+  lut?: ImportedLut;
   selected: boolean;
   selectMode: boolean;
   badgeCode: string;
   accentColor: string;
-  onTap: () => void;
+  onTap: (photoId: string) => void;
 }) {
   const cvRef = useRef<HTMLCanvasElement | null>(null);
-  const customPresets = useAppStore((s) => s.customPresets);
-  const importedLuts = useAppStore((s) => s.importedLuts);
 
   useEffect(() => {
     const cv = cvRef.current;
     if (!cv) return;
-    const params = resolveEffectiveParams(photo, customPresets);
-    const lut = params.lutId
-      ? importedLuts.find((l) => l.id === params.lutId)
-      : undefined;
+    if (isIdentityTransform(photo.transform)) {
+      webglRenderer.renderTo2DCanvas(
+        `${photo.id}_thumb_${photo.thumbSource.width}x${photo.thumbSource.height}`,
+        photo.thumbSource,
+        cv,
+        params,
+        photo.intensity,
+        lut,
+      );
+      return;
+    }
+    const work = document.createElement('canvas');
     webglRenderer.renderTo2DCanvas(
       `${photo.id}_thumb_${photo.thumbSource.width}x${photo.thumbSource.height}`,
       photo.thumbSource,
-      cv,
+      work,
       params,
       photo.intensity,
       lut,
     );
-  }, [photo, customPresets, importedLuts]);
+    const transformed = compositeTransformAndText(work, photo.transform);
+    cv.width = transformed.width;
+    cv.height = transformed.height;
+    cv.getContext('2d')?.drawImage(transformed, 0, 0);
+    if (transformed !== work) {
+      transformed.width = 0;
+      transformed.height = 0;
+    }
+    work.width = 0;
+    work.height = 0;
+  }, [photo.id, photo.thumbSource, photo.intensity, photo.transform, params, lut]);
 
   return (
     <button
       type="button"
-      onClick={onTap}
+      onClick={() => onTap(photo.id)}
       className={`relative aspect-[4/5] w-full rounded-md overflow-hidden border transition ${
         selected ? 'border-emerald-400 ring-1 ring-emerald-400' : 'mono-border'
       }`}
@@ -67,12 +88,13 @@ function StudioPhotoCard({
       )}
     </button>
   );
-}
+});
 
 export function StudioView() {
   const photos = useAppStore((s) => s.photos);
   const selectedIds = useAppStore((s) => s.selectedPhotoIds);
   const customPresets = useAppStore((s) => s.customPresets);
+  const importedLuts = useAppStore((s) => s.importedLuts);
   const settings = useAppStore((s) => s.settings);
   const isImporting = useAppStore((s) => s.isImporting);
 
@@ -88,8 +110,27 @@ export function StudioView() {
 
   const [selectMode, setSelectMode] = useState(false);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const allPresets = [...customPresets, ...BUILTIN_PRESETS];
+  const confirmTimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+  const allPresets = useMemo(() => [...customPresets, ...BUILTIN_PRESETS], [customPresets]);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
+      if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
+
+  const showNotice = (msg: string) => {
+    setImportNotice(msg);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => {
+      noticeTimerRef.current = null;
+      setImportNotice(null);
+    }, 3200);
+  };
 
   const cycleGrid = () => {
     const next = settings.studioGridCols === 3 ? 4 : settings.studioGridCols === 4 ? 2 : 3;
@@ -124,8 +165,16 @@ export function StudioView() {
               onClick={() => {
                 if (!confirmClearAll) {
                   setConfirmClearAll(true);
-                  setTimeout(() => setConfirmClearAll(false), 3000);
+                  if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
+                  confirmTimerRef.current = window.setTimeout(() => {
+                    confirmTimerRef.current = null;
+                    setConfirmClearAll(false);
+                  }, 3000);
                 } else {
+                  if (confirmTimerRef.current !== null) {
+                    window.clearTimeout(confirmTimerRef.current);
+                    confirmTimerRef.current = null;
+                  }
                   setConfirmClearAll(false);
                   void clearAllPhotos();
                 }
@@ -134,7 +183,7 @@ export function StudioView() {
               aria-label="Сбросить все фото"
               className={`px-2 py-1 rounded border text-[11px] flex items-center gap-1 transition ${
                 confirmClearAll
-                  ? 'border-rose-500 bg-rose-500/20 text-rose-400 font-semibold'
+                  ? 'border-rose-500 bg-rose-500/20 mono-text-danger font-semibold'
                   : 'mono-border mono-muted hover:opacity-80'
               }`}
             >
@@ -178,7 +227,15 @@ export function StudioView() {
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length) {
-            void importFiles(e.target.files);
+            void importFiles(e.target.files).then((res) => {
+              if (res.failed > 0) {
+                showNotice(
+                  res.added > 0
+                    ? `Загружено ${res.added}, пропущено (ошибка): ${res.failed}`
+                    : `Не удалось открыть файлы (${res.failed})`,
+                );
+              }
+            });
             e.target.value = '';
           }
         }}
@@ -188,6 +245,11 @@ export function StudioView() {
         {isImporting && (
           <div className="mb-2.5 p-2.5 rounded-lg border mono-border mono-surface text-xs text-center mono-muted">
             Загрузка и подготовка фотографий…
+          </div>
+        )}
+        {importNotice && (
+          <div className="mb-2.5 p-2 rounded-lg border border-rose-500/40 mono-surface text-xs text-center mono-text-danger">
+            {importNotice}
           </div>
         )}
 
@@ -203,7 +265,7 @@ export function StudioView() {
             <div className="space-y-1.5 max-w-xs">
               <h1 className="text-base font-semibold tracking-tight">Студия плёночных фильтров</h1>
               <p className="text-xs mono-muted leading-relaxed">
-                84 пресета в стиле VSCO и аналоговых плёнок, конструктор фильтров, текст, кадрирование и пакетное сохранение.
+                {BUILTIN_PRESETS.length - 1} пресета в стиле VSCO и аналоговых плёнок, конструктор фильтров, текст, кадрирование и пакетное сохранение.
               </p>
             </div>
             <div className="flex flex-col w-full max-w-xs gap-2.5">
@@ -216,10 +278,14 @@ export function StudioView() {
               </button>
               <button
                 type="button"
-                onClick={() => void loadDemoPhotos()}
+                onClick={() =>
+                  void loadDemoPhotos().catch(() =>
+                    showNotice('Не удалось создать демо-фото'),
+                  )
+                }
                 className="w-full py-2.5 rounded-xl border mono-border mono-surface text-xs font-medium flex items-center justify-center gap-1.5"
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <Sparkles className="w-3.5 h-3.5 mono-text-warn" />
                 Попробовать на демо-фото
               </button>
             </div>
@@ -233,20 +299,26 @@ export function StudioView() {
           >
             {photos.map((ph) => {
               const pr = allPresets.find((x) => x.id === ph.presetId) ?? BUILTIN_PRESETS[0];
+              const params = ph.customParams ?? pr.params;
+              const lut = params.lutId
+                ? importedLuts.find((l) => l.id === params.lutId)
+                : undefined;
               const isCustom = Boolean(ph.customParams);
               return (
                 <StudioPhotoCard
                   key={ph.id}
                   photo={ph}
+                  params={params}
+                  lut={lut}
                   selected={selectedIds.includes(ph.id)}
                   selectMode={selectMode}
                   badgeCode={isCustom ? `${pr.code}*` : pr.code}
                   accentColor={pr.accentColor}
-                  onTap={() => {
+                  onTap={(id) => {
                     if (selectMode) {
-                      togglePhotoSelection(ph.id);
+                      togglePhotoSelection(id);
                     } else {
-                      selectPhoto(ph.id);
+                      selectPhoto(id);
                       setActiveTab('filters');
                     }
                   }}
@@ -265,7 +337,7 @@ export function StudioView() {
               removePhotos(selectedIds);
               setSelectMode(false);
             }}
-            className="px-3 py-2 rounded-lg border border-rose-500/40 text-rose-400 text-xs flex items-center gap-1"
+            className="px-3 py-2 rounded-lg border border-rose-500/40 mono-text-danger text-xs flex items-center gap-1"
           >
             <Trash2 className="w-3.5 h-3.5" />
             Удалить ({selectedIds.length})

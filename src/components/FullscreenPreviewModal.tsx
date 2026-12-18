@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Eye, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { LiveCanvas } from './LiveCanvas';
+import { pushBackHandler } from '../utils/backHandler';
 import type { FilterParams, ImportedLut, TransformParams } from '../types/filter';
 
 interface FullscreenPreviewModalProps {
@@ -29,20 +30,26 @@ export function FullscreenPreviewModal({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [compareOriginal, setCompareOriginal] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
+      setZoom((z) => (z === 1 ? z : 1));
+      setPan((p) => (p.x === 0 && p.y === 0 ? p : { x: 0, y: 0 }));
       setCompareOriginal(false);
       return;
     }
+    const unregisterBack = pushBackHandler(() => onCloseRef.current());
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+    return () => {
+      unregisterBack();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -56,7 +63,7 @@ export function FullscreenPreviewModal({
       {/* Top Floating Bar */}
       <div
         style={{
-          paddingTop: 'max(12px, env(safe-area-inset-top, 0px))',
+          paddingTop: 'max(12px, calc(env(safe-area-inset-top, 0px) + 8px))',
           paddingLeft: 'max(14px, env(safe-area-inset-left, 0px))',
           paddingRight: 'max(14px, env(safe-area-inset-right, 0px))',
         }}
@@ -90,6 +97,7 @@ export function FullscreenPreviewModal({
           intensity={compareOriginal ? 0 : intensity}
           transform={transform}
           lut={lut}
+          enableBeforeAfter={false}
           zoom={zoom}
           pan={pan}
           onZoomPanChange={(z, p) => {
@@ -128,8 +136,13 @@ export function FullscreenPreviewModal({
             disabled={zoom <= 1}
             onClick={() => {
               const next = Math.max(1, Number((zoom - 0.5).toFixed(1)));
+              if (next <= 1.01) {
+                setPan({ x: 0, y: 0 });
+              } else if (zoom > 1.01) {
+                const scale = (next - 1) / (zoom - 1);
+                setPan((p) => ({ x: p.x * scale, y: p.y * scale }));
+              }
               setZoom(next);
-              if (next <= 1.01) setPan({ x: 0, y: 0 });
             }}
             className="p-1.5 rounded-full disabled:opacity-35 hover:bg-white/10"
           >

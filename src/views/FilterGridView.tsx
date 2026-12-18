@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -65,10 +65,19 @@ export function FilterGridView() {
   const [saveToast, setSaveToast] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const viewRef = useRef<HTMLDivElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const confirmTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setPreviewRatio(settings.filterPreviewRatio ?? 38);
   }, [settings.filterPreviewRatio]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
+    };
+  }, []);
 
   const activePhoto = photos.find((p) => p.id === activePhotoId) ?? photos[0] ?? null;
 
@@ -76,6 +85,30 @@ export function FilterGridView() {
     setZoom(1);
     setPan({ x: 0, y: 0 });
   }, [activePhoto?.id]);
+
+  // Reset delete confirmation whenever switching presets
+  useEffect(() => {
+    setConfirmDelete(false);
+    if (confirmTimerRef.current !== null) {
+      window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
+    }
+  }, [activePhoto?.presetId]);
+
+  const handleSelectPreset = useCallback(
+    (presetId: string) => {
+      if (!activePhoto?.id) return;
+      applyPresetToPhoto(activePhoto.id, presetId);
+    },
+    [activePhoto?.id, applyPresetToPhoto],
+  );
+
+  const handleToggleFav = useCallback(
+    (presetId: string) => {
+      toggleFavorite(presetId);
+    },
+    [toggleFavorite],
+  );
   const allPresets = useMemo(() => [...customPresets, ...BUILTIN_PRESETS], [customPresets]);
 
   const filteredPresets = useMemo(() => {
@@ -129,6 +162,15 @@ export function FilterGridView() {
     updateSettings({ filterGridCols: next });
   };
 
+  const showToast = (msg: string, ms = 2600) => {
+    setSaveToast(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setSaveToast(null);
+    }, ms);
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
@@ -142,21 +184,22 @@ export function FilterGridView() {
       );
       const res = await saveSinglePhoto(file, settings.exportSaveMode, saveDirectoryHandle);
       const mp = ((width * height) / 1_000_000).toFixed(1);
-      setSaveToast(`${res.label} · ${mp} Мп`);
-      setTimeout(() => setSaveToast(null), 2600);
+      showToast(`${res.label} · ${mp} Мп`);
+    } catch {
+      showToast('Не удалось сохранить. Попробуйте 4K/2K в настройках', 3400);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div ref={viewRef} className="flex flex-col h-full min-h-0">
+    <div ref={viewRef} className="relative flex flex-col h-full min-h-0">
       {/* Top Bar */}
       <header className="mono-appbar">
         <button
           type="button"
           onClick={() => setActiveTab('studio')}
-          className="text-xs mono-muted hover:opacity-80"
+          className="text-xs mono-muted hover:opacity-80 shrink-0 whitespace-nowrap"
         >
           ← Студия
         </button>
@@ -171,15 +214,23 @@ export function FilterGridView() {
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 shrink-0">
           {currentPreset.isCustom && (
             <button
               type="button"
               onClick={() => {
                 if (!confirmDelete) {
                   setConfirmDelete(true);
-                  setTimeout(() => setConfirmDelete(false), 2500);
+                  if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
+                  confirmTimerRef.current = window.setTimeout(() => {
+                    confirmTimerRef.current = null;
+                    setConfirmDelete(false);
+                  }, 2500);
                 } else {
+                  if (confirmTimerRef.current !== null) {
+                    window.clearTimeout(confirmTimerRef.current);
+                    confirmTimerRef.current = null;
+                  }
                   deleteCustomPreset(currentPreset.id);
                   applyPresetToPhoto(activePhoto.id, 'orig');
                   setConfirmDelete(false);
@@ -188,7 +239,7 @@ export function FilterGridView() {
               title="Удалить свой пресет"
               className={`px-2 py-1.5 rounded-lg border text-[10px] flex items-center gap-1 ${
                 confirmDelete
-                  ? 'border-rose-500 bg-rose-500/20 text-rose-400 font-semibold'
+                  ? 'border-rose-500 bg-rose-500/20 mono-text-danger font-semibold'
                   : 'mono-border mono-muted'
               }`}
             >
@@ -254,7 +305,7 @@ export function FilterGridView() {
         <>
           <div
             style={{ height: `${previewRatio}%` }}
-            className="relative px-3 py-2 flex items-center justify-center shrink-0 min-h-[110px] overflow-hidden"
+            className="relative px-3 py-2 flex items-center justify-center shrink-0 min-h-[144px] overflow-hidden"
           >
             <LiveCanvas
               photoId={activePhoto.id}
@@ -279,8 +330,13 @@ export function FilterGridView() {
                 disabled={zoom <= 1}
                 onClick={() => {
                   const next = Math.max(1, Number((zoom - 0.5).toFixed(1)));
+                  if (next <= 1.01) {
+                    setPan({ x: 0, y: 0 });
+                  } else if (zoom > 1.01) {
+                    const scale = (next - 1) / (zoom - 1);
+                    setPan((p) => ({ x: p.x * scale, y: p.y * scale }));
+                  }
                   setZoom(next);
-                  if (next <= 1.01) setPan({ x: 0, y: 0 });
                 }}
                 className="p-1 rounded-full disabled:opacity-35 hover:bg-white/10"
               >
@@ -352,8 +408,8 @@ export function FilterGridView() {
           <SplitHandle
             containerRef={viewRef}
             ratio={previewRatio}
-            minRatio={18}
-            maxRatio={68}
+            minRatio={22}
+            maxRatio={56}
             defaultRatio={38}
             onChange={setPreviewRatio}
             onCommit={(r) => updateSettings({ filterPreviewRatio: r })}
@@ -440,7 +496,7 @@ export function FilterGridView() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Поиск по коду или названию (A6, Portra, 800T, Aero...)"
-            className="w-full px-2.5 py-1.5 rounded-lg border mono-border mono-bg text-xs outline-none"
+            className="w-full px-2.5 py-1.5 rounded-lg border mono-border mono-bg text-base sm:text-xs outline-none"
           />
         </div>
       )}
@@ -471,8 +527,8 @@ export function FilterGridView() {
                   isActive={activePhoto.presetId === pr.id}
                   isFavorite={favoriteIds.includes(pr.id)}
                   lut={lut}
-                  onSelect={() => applyPresetToPhoto(activePhoto.id, pr.id)}
-                  onToggleFav={() => toggleFavorite(pr.id)}
+                  onSelect={handleSelectPreset}
+                  onToggleFav={handleToggleFav}
                 />
               );
             })}
@@ -492,7 +548,10 @@ export function FilterGridView() {
         label={`${currentPreset.code} · ${currentPreset.name} · ${activePhoto.intensity}%`}
       />
       {saveToast && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-black/85 text-white text-[11px] border border-white/15 shadow-lg whitespace-nowrap pointer-events-none">
+        <div
+          style={{ bottom: '12px' }}
+          className="absolute left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-full bg-black/85 text-white text-[11px] border border-white/15 shadow-lg whitespace-nowrap pointer-events-none"
+        >
           {saveToast}
         </div>
       )}

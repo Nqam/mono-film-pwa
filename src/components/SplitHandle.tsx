@@ -59,6 +59,8 @@ export function SplitHandle({
         Math.min(propsRef.current.maxRatio, Number(val.toFixed(1))),
       );
 
+    let moved = false;
+
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
       e.preventDefault();
@@ -73,6 +75,7 @@ export function SplitHandle({
       }
       lastTapTime = now;
       active = true;
+      moved = false;
       startY = e.touches[0].clientY;
       startRatio = propsRef.current.ratio;
       lastRatio = startRatio;
@@ -81,10 +84,15 @@ export function SplitHandle({
     const onTouchMove = (e: TouchEvent) => {
       if (!active || e.touches.length !== 1) return;
       e.preventDefault();
+      const dy = e.touches[0].clientY - startY;
+      if (Math.abs(dy) > 4) {
+        moved = true;
+        lastTapTime = 0;
+      }
       const containerH =
         propsRef.current.containerRef.current?.getBoundingClientRect().height ||
         window.innerHeight;
-      const deltaPct = ((e.touches[0].clientY - startY) / Math.max(200, containerH)) * 100;
+      const deltaPct = (dy / Math.max(200, containerH)) * 100;
       const next = clamp(startRatio + deltaPct);
       lastRatio = next;
       propsRef.current.onChange(next);
@@ -93,7 +101,9 @@ export function SplitHandle({
     const onTouchEnd = () => {
       if (!active) return;
       active = false;
-      propsRef.current.onCommit?.(lastRatio);
+      if (moved && lastRatio !== startRatio) {
+        propsRef.current.onCommit?.(lastRatio);
+      }
     };
 
     el.addEventListener('touchstart', onTouchStart, { passive: false });
@@ -108,28 +118,39 @@ export function SplitHandle({
     };
   }, []);
 
+  const mouseCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => mouseCleanupRef.current?.(), []);
+
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    mouseCleanupRef.current?.();
     const startY = e.clientY;
-    const startRatio = ratio;
+    const startRatio = propsRef.current.ratio;
     let lastRatio = startRatio;
 
     const clamp = (val: number) =>
-      Math.max(minRatio, Math.min(maxRatio, Number(val.toFixed(1))));
+      Math.max(
+        propsRef.current.minRatio,
+        Math.min(propsRef.current.maxRatio, Number(val.toFixed(1))),
+      );
 
     const onMove = (mv: MouseEvent) => {
       const containerH =
-        containerRef.current?.getBoundingClientRect().height || window.innerHeight;
+        propsRef.current.containerRef.current?.getBoundingClientRect().height || window.innerHeight;
       const deltaPct = ((mv.clientY - startY) / Math.max(200, containerH)) * 100;
       lastRatio = clamp(startRatio + deltaPct);
-      onChange(lastRatio);
+      propsRef.current.onChange(lastRatio);
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      onCommit?.(lastRatio);
+      mouseCleanupRef.current = null;
+      if (lastRatio !== startRatio) {
+        propsRef.current.onCommit?.(lastRatio);
+      }
     };
+    mouseCleanupRef.current = onUp;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   };
@@ -138,16 +159,37 @@ export function SplitHandle({
     <div
       ref={handleRef}
       role="separator"
+      tabIndex={0}
       aria-orientation="horizontal"
+      aria-valuemin={minRatio}
+      aria-valuemax={maxRatio}
+      aria-valuenow={Math.round(ratio)}
       aria-label="Изменить размер превью"
       title="Потяните вверх/вниз (двойной тап — сброс)"
       onMouseDown={handleMouseDown}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          const next = Math.max(minRatio, Number((ratio - 2).toFixed(1)));
+          onChange(next);
+          onCommit?.(next);
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          const next = Math.min(maxRatio, Number((ratio + 2).toFixed(1)));
+          onChange(next);
+          onCommit?.(next);
+        } else if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onChange(defaultRatio);
+          onCommit?.(defaultRatio);
+        }
+      }}
       onDoubleClick={() => {
         onChange(defaultRatio);
         onCommit?.(defaultRatio);
       }}
       style={{ touchAction: 'none' }}
-      className="h-5 w-full flex items-center justify-center shrink-0 cursor-row-resize select-none border-t mono-border mono-surface/60"
+      className="h-7 w-full flex items-center justify-center shrink-0 cursor-row-resize select-none border-t mono-border mono-surface"
     >
       <span className="w-10 h-1 rounded-full bg-[var(--mono-muted)] opacity-55" />
     </div>

@@ -1,4 +1,4 @@
-import { zipSync } from 'fflate';
+import { Zip, ZipPassThrough } from 'fflate';
 import type { AppSettings, ImportedLut, PhotoItem, Preset } from '../types/filter';
 import { resolveEffectiveParams } from '../store/useAppStore';
 import { webglRenderer } from '../engine/webglRenderer';
@@ -9,6 +9,48 @@ export function isIOSDevice(): boolean {
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   );
+}
+
+export function isAndroidDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android/i.test(navigator.userAgent);
+}
+
+function getDownloadLabel(count?: number): string {
+  if (isIOSDevice()) {
+    return count ? `Сохранено ${count} фото в «Файлы»` : 'Сохранено в «Файлы» (Загрузки)';
+  }
+  if (isAndroidDevice()) {
+    return count
+      ? `Сохранено ${count} фото в Галерею (Загрузки)`
+      : 'Сохранено в Галерею (Загрузки)';
+  }
+  return count ? `Скачано ${count} фото` : 'Скачано в Загрузки';
+}
+
+function safeCanShare(files: File[]): boolean {
+  try {
+    return (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files })
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function uniqueFileName(baseName: string, ext: string, used: Set<string>): string {
+  const sanitized = (baseName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'photo');
+  let candidate = `${sanitized}_MONO.${ext}`;
+  let idx = 2;
+  while (used.has(candidate.toLowerCase())) {
+    candidate = `${sanitized}_MONO_${idx}.${ext}`;
+    idx++;
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
 }
 
 export function supportsDirectoryPicker(): boolean {
@@ -48,20 +90,36 @@ export function triggerDownloadBlob(blob: Blob, filename: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 async function writeFileToDirectory(
   dirHandle: FileSystemDirectoryHandle,
   file: File,
 ): Promise<boolean> {
+  let writable: FileSystemWritableFileStream | null = null;
   try {
+    const anyHandle = dirHandle as FileSystemDirectoryHandle & {
+      queryPermission?: (desc: { mode: 'readwrite' }) => Promise<PermissionState>;
+      requestPermission?: (desc: { mode: 'readwrite' }) => Promise<PermissionState>;
+    };
+    if (typeof anyHandle.queryPermission === 'function') {
+      let state = await anyHandle.queryPermission({ mode: 'readwrite' });
+      if (state !== 'granted' && typeof anyHandle.requestPermission === 'function') {
+        state = await anyHandle.requestPermission({ mode: 'readwrite' });
+      }
+      if (state !== 'granted') return false;
+    }
     const fh = await dirHandle.getFileHandle(file.name, { create: true });
-    const writable = await fh.createWritable();
+    writable = await fh.createWritable();
     await writable.write(file);
     await writable.close();
+    writable = null;
     return true;
   } catch {
+    if (writable) {
+      await writable.abort().catch(() => {});
+    }
     return false;
   }
 }
@@ -88,7 +146,7 @@ export async function renderPhotoToFile(
     lut,
     maxResolution,
   );
-  const baseName = photo.name.replace(/\.[^.]+$/, '');
+  const baseName = photo.name.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'photo';
   const actualMime = blob.type || format;
   const ext = getExtension(actualMime);
   const file = new File([blob], `${baseName}_MONO.${ext}`, { type: actualMime });
@@ -110,13 +168,7 @@ export async function saveSinglePhoto(
   const shouldShare =
     saveMode === 'share' || (saveMode === 'auto' && isIOSDevice());
 
-  if (
-    shouldShare &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.share === 'function' &&
-    typeof navigator.canShare === 'function' &&
-    navigator.canShare({ files: [file] })
-  ) {
+  if (shouldShare && safeCanShare([file])) {
     try {
       await navigator.share({ files: [file], title: file.name });
       return { method: 'shared', label: 'Открыто меню сохранения' };
@@ -130,27 +182,24 @@ export async function saveSinglePhoto(
   triggerDownloadBlob(file, file.name);
   return {
     method: 'downloaded',
-    label: isIOSDevice()
-      ? 'Сохранено в «Файлы» (Загрузки)'
-      : 'Сохранено в Галерею (Загрузки)',
+    label: getDownloadLabel(),
   };
 }
 
-export async function shareFilesExplicit(files: File[]): Promise<boolean> {
-  if (
-    files.length === 0 ||
-    typeof navigator === 'undefined' ||
-    typeof navigator.share !== 'function' ||
-    typeof navigator.canShare !== 'function' ||
-    !navigator.canShare({ files })
-  ) {
-    return false;
+export async function shareFilesExplicit(
+  files: File[],
+): Promise<{ shared: boolean; cancelled: boolean }> {
+  if (files.length === 0 || !safeCanShare(files)) {
+    return { shared: false, cancelled: false };
   }
   try {
     await navigator.share({ files, title: `MONO (${files.length})` });
-    return true;
-  } catch {
-    return false;
+    return { shared: true, cancelled: false };
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      return { shared: false, cancelled: true };
+    }
+    return { shared: false, cancelled: false };
   }
 }
 
@@ -162,15 +211,30 @@ export async function saveBatchFiles(
 ): Promise<{ method: 'folder' | 'shared' | 'zipped' | 'downloaded'; label: string }> {
   if (files.length === 0) return { method: 'downloaded', label: '' };
 
+  // Deduplicate filenames so identical names (e.g. image.jpg, IMG_0001.HEIC + .JPG) never overwrite
+  const used = new Set<string>();
+  const dedupedFiles = files.map((f) => {
+    const ext = getExtension(f.type) || f.name.split('.').pop() || 'jpg';
+    const rawBase = f.name.replace(/\.[^.]+$/, '').replace(/_MONO$/i, '');
+    const safeName = uniqueFileName(rawBase, ext, used);
+    return safeName === f.name ? f : new File([f], safeName, { type: f.type });
+  });
+
   if (mode === 'auto' && dirHandle) {
     let savedCount = 0;
-    for (const f of files) {
+    for (const f of dedupedFiles) {
       if (await writeFileToDirectory(dirHandle, f)) savedCount++;
+    }
+    if (savedCount === dedupedFiles.length) {
+      return {
+        method: 'folder',
+        label: `Сохранено ${savedCount} фото в «${dirHandle.name}»`,
+      };
     }
     if (savedCount > 0) {
       return {
         method: 'folder',
-        label: `Сохранено ${savedCount} фото в «${dirHandle.name}»`,
+        label: `Сохранено ${savedCount} из ${dedupedFiles.length} фото в «${dirHandle.name}»`,
       };
     }
   }
@@ -178,19 +242,13 @@ export async function saveBatchFiles(
   const shouldShare =
     mode === 'auto' && (saveMode === 'share' || (saveMode === 'auto' && isIOSDevice()));
 
-  if (
-    shouldShare &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.share === 'function' &&
-    typeof navigator.canShare === 'function' &&
-    navigator.canShare({ files })
-  ) {
+  if (shouldShare && safeCanShare(dedupedFiles)) {
     try {
       await navigator.share({
-        files,
-        title: `MONO (${files.length} фото)`,
+        files: dedupedFiles,
+        title: `MONO (${dedupedFiles.length} фото)`,
       });
-      return { method: 'shared', label: `Отправлено ${files.length} фото` };
+      return { method: 'shared', label: `Отправлено ${dedupedFiles.length} фото` };
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
         return { method: 'shared', label: 'Отменено' };
@@ -199,27 +257,41 @@ export async function saveBatchFiles(
   }
 
   if (mode === 'auto') {
-    for (let i = 0; i < files.length; i++) {
-      triggerDownloadBlob(files[i], files[i].name);
-      if (i < files.length - 1) {
+    for (let i = 0; i < dedupedFiles.length; i++) {
+      triggerDownloadBlob(dedupedFiles[i], dedupedFiles[i].name);
+      if (i < dedupedFiles.length - 1) {
         await new Promise((r) => setTimeout(r, 180));
       }
     }
     return {
       method: 'downloaded',
-      label: isIOSDevice()
-        ? `Сохранено ${files.length} фото в «Файлы»`
-        : `Сохранено ${files.length} фото в Галерею (Загрузки)`,
+      label: getDownloadLabel(dedupedFiles.length),
     };
   }
 
-  // ZIP mode: zero-compression store for instant battery-friendly archive
-  const zipMap: Record<string, Uint8Array> = {};
-  for (const f of files) {
-    zipMap[f.name] = new Uint8Array(await f.arrayBuffer());
+  // Streaming ZIP mode (store, level 0): appends one file at a time to avoid 3x peak RAM spikes
+  const chunks: Uint8Array[] = [];
+  let zipErr: unknown = null;
+  const zip = new Zip((err, data) => {
+    if (err) {
+      zipErr = err;
+      return;
+    }
+    if (data && data.length > 0) {
+      chunks.push(data);
+    }
+  });
+  for (const f of dedupedFiles) {
+    const entry = new ZipPassThrough(f.name);
+    zip.add(entry);
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    entry.push(bytes, true);
+    if (zipErr) throw zipErr;
   }
-  const zipped = zipSync(zipMap, { level: 0 });
-  const zipBlob = new Blob([zipped], { type: 'application/zip' });
-  triggerDownloadBlob(zipBlob, `MONO_Batch_${files.length}.zip`);
-  return { method: 'zipped', label: `Скачан архив MONO_Batch_${files.length}.zip` };
+  zip.end();
+  if (zipErr) throw zipErr;
+
+  const zipBlob = new Blob(chunks as BlobPart[], { type: 'application/zip' });
+  triggerDownloadBlob(zipBlob, `MONO_Batch_${dedupedFiles.length}.zip`);
+  return { method: 'zipped', label: `Скачан архив MONO_Batch_${dedupedFiles.length}.zip` };
 }

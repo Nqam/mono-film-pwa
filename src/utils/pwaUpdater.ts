@@ -63,30 +63,84 @@ export async function checkAndApplyPwaUpdate(): Promise<{
   remote?: RemoteVersionInfo | null;
 }> {
   const remote = await fetchRemoteVersion();
-  if (!remote) {
+
+  let reg = swRegistration;
+  if (!reg && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    try {
+      reg = await navigator.serviceWorker.getRegistration();
+      swRegistration = reg;
+    } catch {
+      // Ignore
+    }
+  }
+
+  // If offline and no waiting SW is ready, report offline
+  if (!remote && !reg?.waiting) {
     return { status: 'offline', remote: null };
   }
 
   const hasNewBuild = isRemoteNewer(remote);
-  if (swRegistration) {
+  if (reg && remote) {
     try {
-      await swRegistration.update();
+      await reg.update();
     } catch {
       // Continue
     }
   }
 
-  if (hasNewBuild || swRegistration?.waiting) {
+  // Wait briefly if a new SW is actively installing so we don't race/wipe its precache
+  if (reg?.installing) {
+    await new Promise<void>((resolve) => {
+      const worker = reg!.installing!;
+      const done = () => {
+        window.clearTimeout(timer);
+        worker.removeEventListener('statechange', onState);
+        resolve();
+      };
+      const onState = () => {
+        if (worker.state === 'installed' || worker.state === 'activated' || worker.state === 'redundant') {
+          done();
+        }
+      };
+      const timer = window.setTimeout(done, 4500);
+      worker.addEventListener('statechange', onState);
+    });
+  }
+
+  if (hasNewBuild || reg?.waiting) {
     if ('caches' in window) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
+      try {
+        const keys = await caches.keys();
+        // Keep heavy WASM decoder cache intact; Workbox manages precache cleanup safely
+        await Promise.all(
+          keys
+            .filter((k) => !k.includes('mono-heif-decoder'))
+            .map((k) => caches.delete(k)),
+        );
+      } catch {
+        // Ignore
+      }
+    }
+
+    let reloaded = false;
+    const reloadOnce = () => {
+      if (reloaded) return;
+      reloaded = true;
+      const suffix = remote?.buildId ? `?v=${remote.buildId}` : `?v=${Date.now()}`;
+      window.location.replace(`${window.location.pathname}${suffix}`);
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('controllerchange', reloadOnce, { once: true });
     }
     if (updateSWFn) {
-      await updateSWFn(true);
+      try {
+        await updateSWFn(true);
+      } catch {
+        // Fallback timer below handles reload
+      }
     }
-    setTimeout(() => {
-      window.location.replace(`${window.location.pathname}?v=${remote.buildId}`);
-    }, 250);
+    window.setTimeout(reloadOnce, 1200);
     return { status: 'updated', remote };
   }
 

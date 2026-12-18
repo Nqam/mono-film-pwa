@@ -13,20 +13,20 @@ export function parseCubeLut(text: string, fallbackName = 'Custom LUT'): Importe
   for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
-    if (line.startsWith('TITLE')) {
+    const upper = line.toUpperCase();
+    if (upper.startsWith('TITLE')) {
       const match = line.match(/TITLE\s+"?([^"]+)"?/i);
       if (match?.[1]) title = match[1].trim();
       continue;
     }
-    if (line.startsWith('LUT_3D_SIZE')) {
+    if (upper.startsWith('LUT_1D_SIZE')) {
+      throw new Error('1D LUT (.cube) пока не поддерживается — загрузите 3D LUT (LUT_3D_SIZE)');
+    }
+    if (upper.startsWith('LUT_3D_SIZE')) {
       size = parseInt(line.split(/\s+/)[1] ?? '0', 10);
       continue;
     }
-    if (
-      line.startsWith('DOMAIN_MIN') ||
-      line.startsWith('DOMAIN_MAX') ||
-      line.startsWith('LUT_1D_SIZE')
-    ) {
+    if (upper.startsWith('DOMAIN_MIN') || upper.startsWith('DOMAIN_MAX')) {
       continue;
     }
 

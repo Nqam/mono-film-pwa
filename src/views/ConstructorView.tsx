@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { BarChart3, Check, FileCode2, Maximize2, RotateCcw, Save, ZoomIn, ZoomOut } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BarChart3, Check, FileCode2, Maximize2, RotateCcw, Save, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
 import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
 import { LiveCanvas } from '../components/LiveCanvas';
@@ -8,6 +8,7 @@ import { MonoSlider } from '../components/MonoSlider';
 import { SplitHandle } from '../components/SplitHandle';
 import { ToneCurveEditor } from '../components/ToneCurveEditor';
 import { parseCubeLut } from '../engine/cubeParser';
+import { pushBackHandler } from '../utils/backHandler';
 import type { FilterParams, HSLBandKey } from '../types/filter';
 
 type LabSection = 'light' | 'color' | 'hsl' | 'curves' | 'tone' | 'film';
@@ -89,6 +90,58 @@ function SliderRow({
   );
 }
 
+function RgbHistogramCanvas({ hist }: { hist: { r: number[]; g: number[]; b: number[] } }) {
+  const cvRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const cv = cvRef.current;
+    if (!cv) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = 96;
+    const h = 36;
+    if (cv.width !== w * dpr || cv.height !== h * dpr) {
+      cv.width = w * dpr;
+      cv.height = h * dpr;
+    }
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const bins = hist.r.length;
+    const drawCurve = (vals: number[], stroke: string, fill: string) => {
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let i = 0; i < bins; i++) {
+        const x = (i / Math.max(1, bins - 1)) * w;
+        const y = h - Math.max(1, vals[i] * (h - 2));
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    };
+    ctx.globalCompositeOperation = 'screen';
+    drawCurve(hist.r, 'rgba(239,68,68,0.85)', 'rgba(239,68,68,0.28)');
+    drawCurve(hist.g, 'rgba(34,197,94,0.85)', 'rgba(34,197,94,0.28)');
+    drawCurve(hist.b, 'rgba(59,130,246,0.85)', 'rgba(59,130,246,0.28)');
+    ctx.globalCompositeOperation = 'source-over';
+  }, [hist]);
+
+  return (
+    <canvas
+      ref={cvRef}
+      style={{ width: 96, height: 36 }}
+      className="absolute top-3 right-3 rounded-md bg-black/75 border border-white/15 p-1 pointer-events-none"
+      aria-label="RGB-гистограмма"
+    />
+  );
+}
+
 export function ConstructorView() {
   const photos = useAppStore((s) => s.photos);
   const activePhotoId = useAppStore((s) => s.activePhotoId);
@@ -99,7 +152,9 @@ export function ConstructorView() {
   const updateActiveLabParams = useAppStore((s) => s.updateActiveLabParams);
   const resetActiveLabParams = useAppStore((s) => s.resetActiveLabParams);
   const saveCustomPreset = useAppStore((s) => s.saveCustomPreset);
+  const updateCustomPreset = useAppStore((s) => s.updateCustomPreset);
   const addImportedLut = useAppStore((s) => s.addImportedLut);
+  const deleteImportedLut = useAppStore((s) => s.deleteImportedLut);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
 
@@ -130,6 +185,21 @@ export function ConstructorView() {
     setPan({ x: 0, y: 0 });
   }, [activePhoto?.id]);
 
+  useEffect(() => {
+    if (!saveOpen) return;
+    const unregister = pushBackHandler(() => setSaveOpen(false));
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSaveOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      unregister();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [saveOpen]);
+
+  const allPresets = useMemo(() => [...customPresets, ...BUILTIN_PRESETS], [customPresets]);
+
   if (!activePhoto) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
@@ -146,7 +216,6 @@ export function ConstructorView() {
   }
 
   const params = resolveEffectiveParams(activePhoto, customPresets);
-  const allPresets = [...customPresets, ...BUILTIN_PRESETS];
   const basePreset = allPresets.find((p) => p.id === activePhoto.presetId);
   const activeLut = params.lutId
     ? importedLuts.find((l) => l.id === params.lutId)
@@ -199,9 +268,15 @@ export function ConstructorView() {
           <button
             type="button"
             onClick={() => {
-              const nextNum = customPresets.length + 1;
-              setPresetCode(`MY${nextNum}`);
-              setPresetName(`Мой пресет ${nextNum}`);
+              if (basePreset?.isCustom) {
+                setPresetCode(basePreset.code);
+                setPresetName(basePreset.name);
+                setPresetAccent(basePreset.accentColor);
+              } else {
+                const nextNum = customPresets.length + 1;
+                setPresetCode(`MY${nextNum}`);
+                setPresetName(`Мой пресет ${nextNum}`);
+              }
               setSaveOpen(true);
             }}
             className="px-2.5 py-1.5 rounded-lg mono-inv text-[11px] font-semibold flex items-center gap-1"
@@ -244,24 +319,7 @@ export function ConstructorView() {
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
 
-        {showHist && hist && (
-          <div className="absolute top-3 right-4 w-24 h-10 rounded-md bg-black/75 border border-white/15 p-1 flex items-end gap-[1px] pointer-events-none">
-            {hist.r.map((rv, i) => {
-              const avg = Math.max(rv, hist.g[i], hist.b[i]);
-              return (
-                <div key={i} className="flex-1 flex flex-col justify-end h-full">
-                  <div
-                    className="w-full rounded-t-[1px]"
-                    style={{
-                      height: `${Math.max(2, Math.round(avg * 30))}px`,
-                      backgroundColor: `rgb(${Math.round(rv * 255)}, ${Math.round(hist.g[i] * 255)}, ${Math.round(hist.b[i] * 255)})`,
-                    }}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        )}
+        {showHist && hist && <RgbHistogramCanvas hist={hist} />}
 
         <span className="absolute bottom-3 left-4 text-[9px] px-1.5 py-0.5 rounded bg-black/65 text-white/75 pointer-events-none">
           {zoom > 1.02 ? 'Перетаскивай · 2× тап' : 'Удерживай: До / После'}
@@ -275,8 +333,13 @@ export function ConstructorView() {
             disabled={zoom <= 1}
             onClick={() => {
               const next = Math.max(1, Number((zoom - 0.5).toFixed(1)));
+              if (next <= 1.01) {
+                setPan({ x: 0, y: 0 });
+              } else if (zoom > 1.01) {
+                const scale = (next - 1) / (zoom - 1);
+                setPan((p) => ({ x: p.x * scale, y: p.y * scale }));
+              }
               setZoom(next);
-              if (next <= 1.01) setPan({ x: 0, y: 0 });
             }}
             className="p-1 rounded-full disabled:opacity-35 hover:bg-white/10"
           >
@@ -371,8 +434,11 @@ export function ConstructorView() {
                   type="button"
                   onClick={() => setHslBand(b.key)}
                   title={b.label}
-                  className={`w-7 h-7 rounded-full border border-white/20 transition ${
-                    hslBand === b.key ? 'ring-2 ring-white scale-110' : 'opacity-75'
+                  aria-label={b.label}
+                  className={`w-7 h-7 rounded-full border border-black/15 transition ${
+                    hslBand === b.key
+                      ? 'ring-2 ring-[var(--mono-fg)] ring-offset-1 ring-offset-[var(--mono-bg)] scale-110'
+                      : 'opacity-75'
                   }`}
                   style={{ backgroundColor: b.color }}
                 />
@@ -508,11 +574,47 @@ export function ConstructorView() {
                 </div>
               </div>
               {activeLut && (
-                <p className="text-[10px] text-emerald-400">
+                <p className="text-[10px] mono-text-success">
                   Активен LUT: {activeLut.name} ({activeLut.size}³)
                 </p>
               )}
-              {lutError && <p className="text-[10px] text-rose-400">{lutError}</p>}
+              {lutError && <p className="text-[10px] mono-text-danger">{lutError}</p>}
+              {importedLuts.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {importedLuts.map((lut) => {
+                    const isSel = params.lutId === lut.id;
+                    return (
+                      <div
+                        key={lut.id}
+                        className={`flex items-center rounded-full border text-[10px] overflow-hidden ${
+                          isSel ? 'border-amber-400 mono-inv font-semibold' : 'mono-border mono-muted'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateActiveLabParams((prev) => ({
+                              ...prev,
+                              lutId: isSel ? undefined : lut.id,
+                            }))
+                          }
+                          className="px-2.5 py-1 truncate max-w-[140px]"
+                        >
+                          {lut.name} ({lut.size}³)
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Удалить LUT ${lut.name}`}
+                          onClick={() => deleteImportedLut(lut.id)}
+                          className="px-1.5 py-1 opacity-70 hover:opacity-100"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               <input
                 ref={lutInputRef}
                 type="file"
@@ -531,9 +633,17 @@ export function ConstructorView() {
 
       {/* Save Custom Preset Modal */}
       {saveOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 safe-top safe-bottom">
-          <div className="w-full max-w-sm rounded-2xl border mono-border mono-surface p-4 space-y-3">
-            <h2 className="text-sm font-semibold">Сохранить как свой пресет</h2>
+        <div
+          onClick={() => setSaveOpen(false)}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 safe-top safe-bottom"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border mono-border mono-surface p-4 space-y-3"
+          >
+            <h2 className="text-sm font-semibold">
+              {basePreset?.isCustom ? `Сохранить «${basePreset.code}»` : 'Сохранить как свой пресет'}
+            </h2>
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1">
                 <label className="text-[10px] mono-muted">Код</label>
@@ -542,7 +652,7 @@ export function ConstructorView() {
                   maxLength={6}
                   value={presetCode}
                   onChange={(e) => setPresetCode(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border mono-border mono-bg text-xs font-mono uppercase outline-none"
+                  className="w-full px-2.5 py-1.5 rounded-lg border mono-border mono-bg text-base sm:text-xs font-mono uppercase outline-none"
                 />
               </div>
               <div className="col-span-2 space-y-1">
@@ -551,7 +661,7 @@ export function ConstructorView() {
                   type="text"
                   value={presetName}
                   onChange={(e) => setPresetName(e.target.value)}
-                  className="w-full px-2.5 py-1.5 rounded-lg border mono-border mono-bg text-xs outline-none"
+                  className="w-full px-2.5 py-1.5 rounded-lg border mono-border mono-bg text-base sm:text-xs outline-none"
                 />
               </div>
             </div>
@@ -562,9 +672,12 @@ export function ConstructorView() {
                   <button
                     key={c}
                     type="button"
+                    aria-label={`Цвет метки ${c}`}
                     onClick={() => setPresetAccent(c)}
-                    className={`w-6 h-6 rounded-full flex items-center justify-center ${
-                      presetAccent === c ? 'ring-2 ring-white' : ''
+                    className={`w-7 h-7 rounded-full flex items-center justify-center ${
+                      presetAccent === c
+                        ? 'ring-2 ring-[var(--mono-fg)] ring-offset-2 ring-offset-[var(--mono-surface)]'
+                        : ''
                     }`}
                     style={{ backgroundColor: c }}
                   >
@@ -577,10 +690,27 @@ export function ConstructorView() {
               <button
                 type="button"
                 onClick={() => setSaveOpen(false)}
-                className="flex-1 py-2 rounded-xl border mono-border text-xs"
+                className="px-3 py-2 rounded-xl border mono-border text-xs"
               >
                 Отмена
               </button>
+              {basePreset?.isCustom && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateCustomPreset(basePreset.id, {
+                      code: presetCode,
+                      name: presetName,
+                      accentColor: presetAccent,
+                    });
+                    setSaveOpen(false);
+                    setActiveTab('filters');
+                  }}
+                  className="flex-1 py-2 rounded-xl border border-amber-400 mono-text-warn text-xs font-semibold"
+                >
+                  Обновить
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -595,7 +725,7 @@ export function ConstructorView() {
                 }}
                 className="flex-1 py-2 rounded-xl mono-inv text-xs font-semibold"
               >
-                Сохранить
+                {basePreset?.isCustom ? 'Как новый' : 'Сохранить'}
               </button>
             </div>
           </div>

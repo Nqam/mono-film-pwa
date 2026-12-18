@@ -88,7 +88,7 @@ export function MonoSlider({
       const t = e.touches[0];
 
       if (!propsRef.current.scrollSafe || axis === 'x') {
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         propsRef.current.onChange(computeValueFromClientX(t.clientX));
         return;
       }
@@ -104,13 +104,14 @@ export function MonoSlider({
       const horizThresh = nearThumb ? 4 : 5;
       if (Math.abs(dx) > horizThresh && Math.abs(dx) >= Math.abs(dy)) {
         axis = 'x';
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         propsRef.current.onDragStateChange?.(true);
         propsRef.current.onChange(computeValueFromClientX(t.clientX));
       }
     };
 
     const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length > 0) return;
       if (!propsRef.current.scrollSafe) {
         axis = null;
         propsRef.current.onDragStateChange?.(false);
@@ -138,9 +139,13 @@ export function MonoSlider({
     };
   }, []);
 
+  const mouseCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => mouseCleanupRef.current?.(), []);
+
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    mouseCleanupRef.current?.();
     onDragStateChange?.(true);
     onChange(computeValueFromClientX(e.clientX));
 
@@ -151,7 +156,9 @@ export function MonoSlider({
       propsRef.current.onDragStateChange?.(false);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
+      mouseCleanupRef.current = null;
     };
+    mouseCleanupRef.current = onMouseUp;
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
   };
@@ -174,12 +181,25 @@ export function MonoSlider({
           aria-valuenow={value}
           onMouseDown={handleMouseDown}
           onKeyDown={(e) => {
+            const round = (v: number) => Number(Math.max(min, Math.min(max, v)).toFixed(4));
             if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
               e.preventDefault();
-              onChange(Math.max(min, value - step));
+              onChange(round(value - step));
             } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
               e.preventDefault();
-              onChange(Math.min(max, value + step));
+              onChange(round(value + step));
+            } else if (e.key === 'PageDown') {
+              e.preventDefault();
+              onChange(round(value - step * 10));
+            } else if (e.key === 'PageUp') {
+              e.preventDefault();
+              onChange(round(value + step * 10));
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              onChange(min);
+            } else if (e.key === 'End') {
+              e.preventDefault();
+              onChange(max);
             }
           }}
           style={{ touchAction: scrollSafe ? 'pan-y' : 'none' }}
@@ -209,10 +229,11 @@ export function MonoSlider({
         <button
           type="button"
           onClick={onReset}
+          disabled={!isModified}
           aria-label={`Сбросить ${ariaLabel ?? 'значение'}`}
           title="Сбросить"
           className={`w-7 h-7 rounded-md border mono-border flex items-center justify-center shrink-0 transition-opacity ${
-            isModified ? 'opacity-100' : 'opacity-30'
+            isModified ? 'opacity-100' : 'opacity-30 cursor-default'
           }`}
         >
           <RotateCcw className="w-3 h-3" />

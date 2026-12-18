@@ -1,5 +1,5 @@
 import type { AppSettings, FilterParams, PhotoItem, TransformParams } from '../types/filter';
-import { DEFAULT_TRANSFORM } from '../types/filter';
+import { createFilterParams, DEFAULT_TRANSFORM } from '../types/filter';
 
 export interface PersistedPhotoMeta {
   id: string;
@@ -54,31 +54,36 @@ export async function decodeBlobToCanvases(
   let previewSource: HTMLCanvasElement;
 
   if (typeof createImageBitmap === 'function') {
-    const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
     try {
-      width = bitmap.width;
-      height = bitmap.height;
-      thumbSource = drawBitmapToCanvas(bitmap, width, height, 280);
-      previewSource = drawBitmapToCanvas(bitmap, width, height, previewMax);
-    } finally {
-      bitmap.close();
+      const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+      try {
+        width = bitmap.width;
+        height = bitmap.height;
+        thumbSource = drawBitmapToCanvas(bitmap, width, height, 280);
+        previewSource = drawBitmapToCanvas(bitmap, width, height, previewMax);
+        return { width, height, thumbSource, previewSource };
+      } finally {
+        bitmap.close();
+      }
+    } catch {
+      // Fall back to HTMLImageElement if createImageBitmap options are unsupported
     }
-  } else {
-    const url = URL.createObjectURL(blob);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Не удалось загрузить изображение'));
-        el.src = url;
-      });
-      width = img.naturalWidth;
-      height = img.naturalHeight;
-      thumbSource = drawBitmapToCanvas(img, width, height, 280);
-      previewSource = drawBitmapToCanvas(img, width, height, previewMax);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Не удалось загрузить изображение'));
+      el.src = url;
+    });
+    width = img.naturalWidth;
+    height = img.naturalHeight;
+    thumbSource = drawBitmapToCanvas(img, width, height, 280);
+    previewSource = drawBitmapToCanvas(img, width, height, previewMax);
+  } finally {
+    URL.revokeObjectURL(url);
   }
 
   return { width, height, thumbSource, previewSource };
@@ -111,14 +116,15 @@ export async function loadPhotoFile(
     if (!isHeicLikeFile(file)) {
       throw err;
     }
-    // Lazy-load WASM HEIF/HEIC decoder only when needed, converting to lossless PNG for zero compression loss
+    // Lazy-load WASM HEIF/HEIC decoder only when needed, converting to high-quality JPEG
+    // (lossless PNG for 12–48MP HEIC explodes to 25–100MB and OOMs mobile Safari / IDB quota)
     const { heicTo } = await import('heic-to');
     const converted = await heicTo({
       blob: detachedBlob,
-      type: 'image/png',
-      quality: 1,
+      type: 'image/jpeg',
+      quality: 0.96,
     });
-    detachedBlob = converted instanceof Blob ? converted : new Blob([converted], { type: 'image/png' });
+    detachedBlob = converted instanceof Blob ? converted : new Blob([converted], { type: 'image/jpeg' });
     decoded = await decodeBlobToCanvases(detachedBlob, previewQuality);
   }
 
@@ -154,6 +160,21 @@ export async function restorePhotoFromBlob(
     blob,
     previewQuality,
   );
+  const rawTr = meta.transform;
+  const normalizedTransform: TransformParams = {
+    ...DEFAULT_TRANSFORM,
+    ...(rawTr ?? {}),
+    crop: {
+      ...DEFAULT_TRANSFORM.crop,
+      ...(rawTr?.crop ?? {}),
+    },
+    border: {
+      ...DEFAULT_TRANSFORM.border,
+      ...(rawTr?.border ?? {}),
+    },
+    textLayers: Array.isArray(rawTr?.textLayers) ? rawTr.textLayers : [],
+  };
+
   return {
     id: meta.id,
     name: meta.name,
@@ -163,14 +184,9 @@ export async function restorePhotoFromBlob(
     thumbSource,
     previewSource,
     presetId: meta.presetId || 'orig',
-    intensity: meta.intensity ?? 100,
-    customParams: meta.customParams ?? null,
-    transform: meta.transform ?? {
-      ...DEFAULT_TRANSFORM,
-      crop: { ...DEFAULT_TRANSFORM.crop },
-      border: { ...DEFAULT_TRANSFORM.border },
-      textLayers: [],
-    },
+    intensity: typeof meta.intensity === 'number' && Number.isFinite(meta.intensity) ? meta.intensity : 100,
+    customParams: meta.customParams ? createFilterParams(meta.customParams) : null,
+    transform: normalizedTransform,
     createdAt: meta.createdAt || Date.now(),
   };
 }
@@ -201,6 +217,14 @@ export class LruCache<K, V> {
       if (first !== undefined) this.map.delete(first);
     }
     this.map.set(key, value);
+  }
+
+  deleteByPrefix(prefix: string): void {
+    for (const key of this.map.keys()) {
+      if (String(key).startsWith(prefix)) {
+        this.map.delete(key);
+      }
+    }
   }
 
   clear(): void {
@@ -368,11 +392,17 @@ export async function createDemoPhotos(): Promise<PhotoItem[]> {
     c.width = 960;
     c.height = 1200;
     sc.draw(c.getContext('2d')!, 960, 1200);
-    const blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/jpeg', 0.94));
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      c.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Не удалось создать демо-фото'))),
+        'image/jpeg',
+        0.94,
+      ),
+    );
     const thumbSource = drawBitmapToCanvas(c, 960, 1200, 280);
     const previewSource = drawBitmapToCanvas(c, 960, 1200, 960);
-    c.width = 1;
-    c.height = 1;
+    c.width = 0;
+    c.height = 0;
     items.push({
       id: `demo_${sc.name}_${Date.now()}`,
       name: sc.name,

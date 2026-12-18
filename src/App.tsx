@@ -5,6 +5,7 @@ import {
   initPwaUpdater,
   isRemoteNewer,
 } from './utils/pwaUpdater';
+import { invokeTopBackHandler } from './utils/backHandler';
 import { BottomNav } from './components/BottomNav';
 import { StudioView } from './views/StudioView';
 import { FilterGridView } from './views/FilterGridView';
@@ -14,6 +15,7 @@ import { BatchView } from './views/BatchView';
 import { SettingsView } from './views/SettingsView';
 
 export function App() {
+  const hydrated = useAppStore((s) => s.hydrated);
   const activeTab = useAppStore((s) => s.activeTab);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const settings = useAppStore((s) => s.settings);
@@ -34,6 +36,9 @@ export function App() {
     initPwaUpdater((info) => {
       setHasUpdate(true);
       if (info?.version) {
+        if (info.version !== remoteVerRef.current) {
+          setBannerDismissed(false);
+        }
         setRemoteVer(info.version);
         remoteVerRef.current = info.version;
       }
@@ -84,10 +89,19 @@ export function App() {
 
   // Guard against accidental Android back-swipe closing the PWA
   useEffect(() => {
-    window.history.pushState({ monoGuard: true }, '', window.location.href);
+    if (!window.history.state?.monoGuard) {
+      window.history.pushState({ monoGuard: true }, '', window.location.href);
+    }
     let toastTimer: number | null = null;
+    let exiting = false;
 
     const onPopState = () => {
+      if (exiting) return;
+      // Close open modal/overlay first
+      if (invokeTopBackHandler()) {
+        window.history.pushState({ monoGuard: true }, '', window.location.href);
+        return;
+      }
       const curTab = useAppStore.getState().activeTab;
       if (curTab === 'transform' || curTab === 'lab') {
         useAppStore.getState().setActiveTab('filters');
@@ -102,6 +116,9 @@ export function App() {
 
       const now = Date.now();
       if (now - lastBackAtRef.current < 1800) {
+        exiting = true;
+        window.removeEventListener('popstate', onPopState);
+        window.history.back();
         return;
       }
       lastBackAtRef.current = now;
@@ -170,7 +187,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
-              className="px-2.5 py-1 rounded-lg bg-black text-white text-[11px] font-semibold"
+              className="px-3 py-1.5 min-h-[32px] rounded-lg bg-black text-white text-[11px] font-semibold"
             >
               Обновить →
             </button>
@@ -178,7 +195,7 @@ export function App() {
               type="button"
               onClick={() => setBannerDismissed(true)}
               aria-label="Скрыть"
-              className="px-1.5 py-0.5 font-bold"
+              className="w-8 h-8 flex items-center justify-center rounded-lg font-bold"
             >
               ✕
             </button>
@@ -186,13 +203,22 @@ export function App() {
         </div>
       )}
       <main className="flex-1 flex flex-col min-h-0 overflow-hidden">
-        {activeTab === 'studio' && <StudioView />}
-        {activeTab === 'filters' && <FilterGridView />}
-        {activeTab === 'lab' && <ConstructorView />}
-        {activeTab === 'transform' && <TransformView />}
-        {activeTab === 'batch' && <BatchView />}
-        {activeTab === 'settings' && (
-          <SettingsView hasPendingUpdate={hasUpdate} remoteVersion={remoteVer} />
+        {!hydrated ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-2 select-none">
+            <span className="text-lg font-bold tracking-[0.28em] uppercase">MONO</span>
+            <span className="text-[11px] mono-muted">Восстановление сессии…</span>
+          </div>
+        ) : (
+          <>
+            {activeTab === 'studio' && <StudioView />}
+            {activeTab === 'filters' && <FilterGridView />}
+            {activeTab === 'lab' && <ConstructorView />}
+            {activeTab === 'transform' && <TransformView />}
+            {activeTab === 'batch' && <BatchView />}
+            {activeTab === 'settings' && (
+              <SettingsView hasPendingUpdate={hasUpdate} remoteVersion={remoteVer} />
+            )}
+          </>
         )}
       </main>
       <BottomNav hasUpdate={hasUpdate} />

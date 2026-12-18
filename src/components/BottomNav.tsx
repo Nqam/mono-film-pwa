@@ -44,6 +44,7 @@ export function BottomNav({ hasUpdate }: { hasUpdate?: boolean }) {
           <button
             key={t.id}
             type="button"
+            aria-current={active ? 'page' : undefined}
             onClick={() => setActiveTab(t.id)}
             className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] py-1 transition-opacity ${
               active ? 'opacity-100' : 'opacity-45 hover:opacity-75'
@@ -52,12 +53,16 @@ export function BottomNav({ hasUpdate }: { hasUpdate?: boolean }) {
             {renderIcon(t.id, active)}
             {t.id === 'lab' && (
               <span
+                aria-hidden="true"
                 className="absolute top-1 right-[28%] w-1.5 h-1.5 rounded-full"
                 style={{ backgroundColor: 'var(--mono-accent)' }}
               />
             )}
             {t.id === 'settings' && hasUpdate && (
-              <span className="absolute top-1 right-[28%] w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-[28%] w-1.5 h-1.5 rounded-full bg-emerald-400"
+              />
             )}
             <span className="text-[10px] tracking-wider uppercase font-medium">
               {t.label}

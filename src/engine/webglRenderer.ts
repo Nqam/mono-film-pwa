@@ -236,13 +236,13 @@ void main() {
     col = clamp((col - 0.5) * cFactor + 0.5, 0.0, 1.0);
   }
 
-  // 7. Tone Curves (R, G, B then Master RGB)
-  col.r = texture(uCurves, vec2(col.r, 0.5)).r;
-  col.g = texture(uCurves, vec2(col.g, 0.5)).g;
-  col.b = texture(uCurves, vec2(col.b, 0.5)).b;
-  col.r = texture(uCurves, vec2(col.r, 0.5)).a;
-  col.g = texture(uCurves, vec2(col.g, 0.5)).a;
-  col.b = texture(uCurves, vec2(col.b, 0.5)).a;
+  // 7. Tone Curves (R, G, B then Master RGB) with exact texel-center remapping
+  col.r = texture(uCurves, vec2((col.r * 255.0 + 0.5) / 256.0, 0.5)).r;
+  col.g = texture(uCurves, vec2((col.g * 255.0 + 0.5) / 256.0, 0.5)).g;
+  col.b = texture(uCurves, vec2((col.b * 255.0 + 0.5) / 256.0, 0.5)).b;
+  col.r = texture(uCurves, vec2((col.r * 255.0 + 0.5) / 256.0, 0.5)).a;
+  col.g = texture(uCurves, vec2((col.g * 255.0 + 0.5) / 256.0, 0.5)).a;
+  col.b = texture(uCurves, vec2((col.b * 255.0 + 0.5) / 256.0, 0.5)).a;
 
   // 8. Optional 3x3 Color Matrix (Infrared / LomoChrome / Cross-Process)
   if (uHasMatrix > 0.5) {
@@ -359,10 +359,11 @@ void main() {
     col = col * (1.0 - lift) + lift;
   }
 
-  // 16. Resolution-independent Organic Film Grain
+  // 16. Resolution- & orientation-independent Organic Film Grain
   if (uGrain > 0.001) {
-    float cell = mix(220.0, 95.0, uGrainSize);
-    vec2 gCoord = floor(uv * vec2(cell, cell * (uResolution.y / max(1.0, uResolution.x))));
+    float minDim = max(1.0, min(uResolution.x, uResolution.y));
+    float cell = mix(1400.0, 480.0, uGrainSize);
+    vec2 gCoord = floor(uv * (uResolution / minDim) * cell);
     float n = hash12(gCoord) - 0.5;
     float lumG = dot(col, vec3(0.299, 0.587, 0.114));
     float grainWeight = 1.0 - abs(lumG - 0.42) * 0.7;
@@ -455,6 +456,37 @@ class MonoWebGLRenderer {
     this.sourceCache.clear();
   }
 
+  public clearActiveLut(): void {
+    if (this.lutTex && this.gl) {
+      this.gl.deleteTexture(this.lutTex);
+    }
+    this.lutTex = null;
+    this.activeLutId = null;
+  }
+
+  private downsampleLutStrip(lut: ImportedLut, targetSize: number): { size: number; data: Uint8Array } {
+    const srcS = lut.size;
+    const srcW = srcS * srcS;
+    const dstW = targetSize * targetSize;
+    const out = new Uint8Array(dstW * targetSize * 4);
+    for (let b = 0; b < targetSize; b++) {
+      const sb = Math.min(srcS - 1, Math.round((b / (targetSize - 1)) * (srcS - 1)));
+      for (let g = 0; g < targetSize; g++) {
+        const sg = Math.min(srcS - 1, Math.round((g / (targetSize - 1)) * (srcS - 1)));
+        for (let r = 0; r < targetSize; r++) {
+          const sr = Math.min(srcS - 1, Math.round((r / (targetSize - 1)) * (srcS - 1)));
+          const sIdx = (sg * srcW + (sr + sb * srcS)) * 4;
+          const dIdx = (g * dstW + (r + b * targetSize)) * 4;
+          out[dIdx] = lut.data[sIdx];
+          out[dIdx + 1] = lut.data[sIdx + 1];
+          out[dIdx + 2] = lut.data[sIdx + 2];
+          out[dIdx + 3] = 255;
+        }
+      }
+    }
+    return { size: targetSize, data: out };
+  }
+
   private ensureInit(): boolean {
     if (!this.isWebGLAvailable) return false;
     if (this.gl && this.program && !this.gl.isContextLost()) return true;
@@ -466,6 +498,9 @@ class MonoWebGLRenderer {
         canvas.addEventListener('webglcontextlost', (e) => {
           e.preventDefault();
           this.resetContextState();
+        });
+        canvas.addEventListener('webglcontextrestored', () => {
+          this.ensureInit();
         });
       }
 
@@ -479,6 +514,10 @@ class MonoWebGLRenderer {
       });
       if (!gl) {
         this.isWebGLAvailable = false;
+        return false;
+      }
+      // Transient context loss: wait for webglcontextrestored instead of disabling WebGL2 permanently
+      if (gl.isContextLost()) {
         return false;
       }
 
@@ -639,7 +678,13 @@ class MonoWebGLRenderer {
     // Optional 3D LUT -> unit 2
     gl.activeTexture(gl.TEXTURE2);
     if (lut) {
+      let uploadSize = lut.size;
       if (this.activeLutId !== lut.id) {
+        const needsDownsample = lut.size * lut.size > this.maxTextureSize;
+        const prepared = needsDownsample
+          ? this.downsampleLutStrip(lut, 33)
+          : { size: lut.size, data: lut.data };
+        uploadSize = prepared.size;
         if (!this.lutTex) this.lutTex = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -650,19 +695,20 @@ class MonoWebGLRenderer {
           gl.TEXTURE_2D,
           0,
           gl.RGBA,
-          lut.size * lut.size,
-          lut.size,
+          prepared.size * prepared.size,
+          prepared.size,
           0,
           gl.RGBA,
           gl.UNSIGNED_BYTE,
-          lut.data,
+          prepared.data,
         );
         this.activeLutId = lut.id;
       } else {
         gl.bindTexture(gl.TEXTURE_2D, this.lutTex);
+        if (lut.size * lut.size > this.maxTextureSize) uploadSize = 33;
       }
       gl.uniform1f(this.getU('uHasLut'), 1.0);
-      gl.uniform1f(this.getU('uLutSize'), lut.size);
+      gl.uniform1f(this.getU('uLutSize'), uploadSize);
     } else {
       gl.bindTexture(gl.TEXTURE_2D, this.defaultLutTex);
       gl.uniform1f(this.getU('uHasLut'), 0.0);
@@ -791,55 +837,126 @@ class MonoWebGLRenderer {
     lut?: ImportedLut,
     maxResolution: 'original' | '4k' | '2k' = 'original',
   ): Promise<{ blob: Blob; width: number; height: number }> {
-    let bitmap: ImageBitmap | null = null;
-    let imgFallback: HTMLImageElement | null = null;
-    let objectUrl: string | null = null;
-    let tempTex: WebGLTexture | null = null;
-    try {
-      let srcW = 0;
-      let srcH = 0;
-      let texSource: TexImageSource;
+    const isIOS =
+      typeof navigator !== 'undefined' &&
+      (/iP(hone|ad|od)/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
+    // Ensure WebGL2 is initialized before reading maxTextureSize
+    this.ensureInit();
+
+    const decodeSource = async (
+      resizeW?: number,
+      resizeH?: number,
+    ): Promise<{
+      source: TexImageSource;
+      width: number;
+      height: number;
+      cleanup: () => void;
+    }> => {
       if (typeof createImageBitmap === 'function') {
-        bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
-        srcW = bitmap.width;
-        srcH = bitmap.height;
-        texSource = bitmap;
-      } else {
-        objectUrl = URL.createObjectURL(blob);
-        imgFallback = await new Promise<HTMLImageElement>((resolve, reject) => {
+        try {
+          const opts: ImageBitmapOptions = { imageOrientation: 'from-image' };
+          if (resizeW && resizeH) {
+            opts.resizeWidth = resizeW;
+            opts.resizeHeight = resizeH;
+            opts.resizeQuality = 'high';
+          }
+          const bmp = await createImageBitmap(blob, opts);
+          return {
+            source: bmp,
+            width: bmp.width,
+            height: bmp.height,
+            cleanup: () => bmp.close(),
+          };
+        } catch {
+          // Fall back to HTMLImageElement
+        }
+      }
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
           const el = new Image();
           el.onload = () => resolve(el);
           el.onerror = () => reject(new Error('Не удалось декодировать изображение'));
-          el.src = objectUrl!;
+          el.src = objectUrl;
         });
-        srcW = imgFallback.naturalWidth;
-        srcH = imgFallback.naturalHeight;
-        texSource = imgFallback;
+        if (resizeW && resizeH && (img.naturalWidth > resizeW || img.naturalHeight > resizeH)) {
+          const scaled = document.createElement('canvas');
+          scaled.width = resizeW;
+          scaled.height = resizeH;
+          const sCtx = scaled.getContext('2d');
+          if (sCtx) {
+            sCtx.imageSmoothingEnabled = true;
+            sCtx.imageSmoothingQuality = 'high';
+            sCtx.drawImage(img, 0, 0, resizeW, resizeH);
+            URL.revokeObjectURL(objectUrl);
+            return {
+              source: scaled,
+              width: resizeW,
+              height: resizeH,
+              cleanup: () => {
+                scaled.width = 0;
+                scaled.height = 0;
+              },
+            };
+          }
+        }
+        return {
+          source: img,
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+          cleanup: () => URL.revokeObjectURL(objectUrl),
+        };
+      } catch (e) {
+        URL.revokeObjectURL(objectUrl);
+        throw e;
       }
+    };
 
-      const targetMaxEdge =
-        maxResolution === '2k'
-          ? 2048
-          : maxResolution === '4k'
-            ? 4096
-            : Math.min(this.maxTextureSize, 10000);
+    const probe = await decodeSource();
+    const srcW = probe.width;
+    const srcH = probe.height;
+    probe.cleanup();
 
-      const encodeAtEdge = async (edgeLimit: number) => {
-        const scale = Math.min(1, edgeLimit / Math.max(srcW, srcH));
-        const w = Math.max(1, Math.round(srcW * scale));
-        const h = Math.max(1, Math.round(srcH * scale));
+    const maxEdgeBySetting =
+      maxResolution === '2k'
+        ? 2048
+        : maxResolution === '4k'
+          ? 4096
+          : Math.min(this.maxTextureSize, 10000);
 
-        const gradedCanvas = document.createElement('canvas');
+    // Cap iOS Safari original export safely to avoid Jetsam canvas memory kills
+    const maxPixels = isIOS && maxResolution === 'original' ? 16_700_000 : Number.POSITIVE_INFINITY;
+    const areaScale = srcW * srcH > maxPixels ? Math.sqrt(maxPixels / (srcW * srcH)) : 1;
+    const edgeScale = Math.min(1, maxEdgeBySetting / Math.max(srcW, srcH));
+    const targetMaxEdge = Math.max(
+      1,
+      Math.round(Math.max(srcW, srcH) * Math.min(edgeScale, areaScale)),
+    );
+
+    const encodeAtEdge = async (edgeLimit: number) => {
+      const scale = Math.min(1, edgeLimit / Math.max(srcW, srcH));
+      const w = Math.max(1, Math.round(srcW * scale));
+      const h = Math.max(1, Math.round(srcH * scale));
+
+      let decoded: Awaited<ReturnType<typeof decodeSource>> | null = null;
+      let tempTex: WebGLTexture | null = null;
+      let gradedCanvas: HTMLCanvasElement | null = null;
+      let finalCanvas: HTMLCanvasElement | null = null;
+
+      try {
+        decoded =
+          srcW > w || srcH > h ? await decodeSource(w, h) : await decodeSource();
+
+        gradedCanvas = document.createElement('canvas');
         gradedCanvas.width = w;
         gradedCanvas.height = h;
+        const gCtx = gradedCanvas.getContext('2d');
+        if (!gCtx) throw new Error('Не удалось выделить память для рендера');
 
         if (this.ensureInit() && this.gl && this.canvas) {
           const gl = this.gl;
-          if (tempTex) {
-            gl.deleteTexture(tempTex);
-            tempTex = null;
-          }
           tempTex = gl.createTexture();
           if (tempTex) {
             gl.bindTexture(gl.TEXTURE_2D, tempTex);
@@ -847,66 +964,95 @@ class MonoWebGLRenderer {
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texSource);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, decoded.source);
             this.drawWithTexture(tempTex, w, h, params, intensity, lut);
-            const gCtx = gradedCanvas.getContext('2d')!;
             gCtx.drawImage(this.canvas, 0, 0, w, h);
+
+            // Immediately release GPU texture & oversized WebGL backing store before transform step
+            gl.deleteTexture(tempTex);
+            tempTex = null;
+            this.canvas.width = 1;
+            this.canvas.height = 1;
+          } else {
+            gCtx.drawImage(decoded.source as CanvasImageSource, 0, 0, w, h);
           }
         } else {
-          gradedCanvas.getContext('2d')!.drawImage(texSource, 0, 0, w, h);
+          gCtx.drawImage(decoded.source as CanvasImageSource, 0, 0, w, h);
         }
 
-        const finalCanvas = compositeTransformAndText(gradedCanvas, transform);
+        // Release decoded source bitmap before allocating transform/border canvases
+        decoded.cleanup();
+        decoded = null;
+
+        finalCanvas = compositeTransformAndText(gradedCanvas, transform);
+        if (finalCanvas !== gradedCanvas) {
+          gradedCanvas.width = 0;
+          gradedCanvas.height = 0;
+          gradedCanvas = null;
+        }
         const outW = finalCanvas.width;
         const outH = finalCanvas.height;
 
+        const targetCanvas = finalCanvas;
         const tryToBlob = (mime: string) =>
           new Promise<Blob | null>((resolve) => {
             try {
-              finalCanvas.toBlob((b) => resolve(b), mime, quality);
+              targetCanvas.toBlob((b) => resolve(b), mime, quality);
             } catch {
               resolve(null);
             }
           });
 
         let outBlob = await tryToBlob(format);
-        // If browser cannot encode AVIF natively, fall back cleanly to WebP
+        // Browsers return image/png for unsupported MIME types instead of null, so check blob.type
         if (format === 'image/avif' && (!outBlob || outBlob.type !== 'image/avif')) {
           outBlob = await tryToBlob('image/webp');
+        }
+        if (
+          (format === 'image/webp' || format === 'image/avif') &&
+          (!outBlob || outBlob.type !== 'image/webp')
+        ) {
+          outBlob = await tryToBlob('image/jpeg');
         }
         if (!outBlob) {
           outBlob = await tryToBlob('image/jpeg');
         }
 
-        // Release intermediate canvases immediately
-        gradedCanvas.width = 1;
-        gradedCanvas.height = 1;
-        finalCanvas.width = 1;
-        finalCanvas.height = 1;
-
         if (!outBlob) throw new Error('Ошибка кодирования изображения');
         return { blob: outBlob, width: outW, height: outH };
-      };
-
-      try {
-        return await encodeAtEdge(targetMaxEdge);
-      } catch (err) {
-        // Memory-safe fallback for constrained mobile RAM on >25MP photos
-        if (targetMaxEdge > 4096) {
-          return await encodeAtEdge(4096);
+      } finally {
+        if (tempTex && this.gl) {
+          this.gl.deleteTexture(tempTex);
         }
-        throw err;
+        if (decoded) {
+          decoded.cleanup();
+        }
+        if (gradedCanvas) {
+          gradedCanvas.width = 0;
+          gradedCanvas.height = 0;
+        }
+        if (finalCanvas) {
+          finalCanvas.width = 0;
+          finalCanvas.height = 0;
+        }
       }
-    } finally {
-      if (tempTex && this.gl) {
-        this.gl.deleteTexture(tempTex);
+    };
+
+    try {
+      return await encodeAtEdge(targetMaxEdge);
+    } catch (err) {
+      // Progressive memory-safe fallback for constrained mobile RAM on high-MP photos
+      if (targetMaxEdge > 4096) {
+        try {
+          return await encodeAtEdge(4096);
+        } catch {
+          return await encodeAtEdge(2048);
+        }
       }
-      if (bitmap) {
-        bitmap.close();
+      if (targetMaxEdge > 2048) {
+        return await encodeAtEdge(2048);
       }
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
+      throw err;
     }
   }
 
@@ -928,6 +1074,7 @@ class MonoWebGLRenderer {
     }
     const ctx = tiny.getContext('2d', { willReadFrequently: true });
     if (!ctx) return { r, g, b };
+    ctx.clearRect(0, 0, 64, 64);
     ctx.drawImage(source, 0, 0, 64, 64);
     const data = ctx.getImageData(0, 0, 64, 64).data;
     const factor = bins / 256;
@@ -945,6 +1092,7 @@ class MonoWebGLRenderer {
   }
 
   public getDiagnostics() {
+    this.ensureInit();
     let rendererName = 'Canvas2D Fallback';
     if (this.gl) {
       const dbg = this.gl.getExtension('WEBGL_debug_renderer_info');

@@ -13,6 +13,7 @@ import { LiveCanvas } from '../components/LiveCanvas';
 import { FullscreenPreviewModal } from '../components/FullscreenPreviewModal';
 import { MonoSlider } from '../components/MonoSlider';
 import { renderPhotoToFile, saveSinglePhoto } from '../utils/exportHelper';
+import { computeBorderPhotoRect } from '../engine/transformCompositor';
 import type {
   AspectRatioOption,
   TextFontFamily,
@@ -126,13 +127,53 @@ export function TransformView() {
   const previewWrapRef = useRef<HTMLDivElement | null>(null);
   const draggingLayerRef = useRef<string | null>(null);
   const pendingCropRef = useRef<CropRect | null>(null);
+  const liveCropRef = useRef<CropRect>({ x: 0, y: 0, w: 1, h: 1 });
   const rafIdRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const mouseCleanupRef = useRef<(() => void) | null>(null);
   const lastTapRef = useRef<{ at: number; x: number; y: number }>({ at: 0, x: 0, y: 0 });
 
   const activePhoto = photos.find((p) => p.id === activePhotoId) ?? photos[0] ?? null;
 
-  const cropStateRef = useRef({ subTab, activePhoto, updateActiveTransform });
-  cropStateRef.current = { subTab, activePhoto, updateActiveTransform };
+  // Keep synchronous crop ref in sync with store when not mid-RAF
+  if (activePhoto && !pendingCropRef.current) {
+    liveCropRef.current = activePhoto.transform.crop;
+  }
+
+  const cropStateRef = useRef({ activePhoto, updateActiveTransform });
+  cropStateRef.current = { activePhoto, updateActiveTransform };
+
+  // Cleanup timers and mouse listeners on unmount
+  useEffect(() => {
+    return () => {
+      mouseCleanupRef.current?.();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const getInnerPhotoRect = (wrap: HTMLElement): DOMRect | null => {
+    const photo = cropStateRef.current.activePhoto;
+    const cv = wrap.querySelector('canvas');
+    const r = cv ? cv.getBoundingClientRect() : wrap.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    if (!photo || !photo.transform.border.enabled || photo.transform.border.size <= 0) {
+      return r;
+    }
+    const swap = photo.transform.rotate90 === 90 || photo.transform.rotate90 === 270;
+    const rw = swap ? photo.height : photo.width;
+    const rh = swap ? photo.width : photo.height;
+    const c = liveCropRef.current;
+    const inner = computeBorderPhotoRect(rw * c.w, rh * c.h, photo.transform.border);
+    return new DOMRect(
+      r.left + inner.left * r.width,
+      r.top + inner.top * r.height,
+      inner.width * r.width,
+      inner.height * r.height,
+    );
+  };
 
   const flushPendingCrop = () => {
     if (rafIdRef.current !== null) {
@@ -142,6 +183,7 @@ export function TransformView() {
     const next = pendingCropRef.current;
     if (next) {
       pendingCropRef.current = null;
+      liveCropRef.current = next;
       cropStateRef.current.updateActiveTransform((prev) => ({
         ...prev,
         crop: next,
@@ -151,12 +193,14 @@ export function TransformView() {
 
   const scheduleCropUpdate = (next: CropRect) => {
     pendingCropRef.current = next;
+    liveCropRef.current = next;
     if (rafIdRef.current === null) {
       rafIdRef.current = window.requestAnimationFrame(() => {
         rafIdRef.current = null;
         const c = pendingCropRef.current;
         if (c) {
           pendingCropRef.current = null;
+          liveCropRef.current = c;
           cropStateRef.current.updateActiveTransform((prev) => ({
             ...prev,
             crop: c,
@@ -167,44 +211,46 @@ export function TransformView() {
   };
 
   const toggleCropZoomAt = (clientX: number, clientY: number) => {
+    flushPendingCrop();
     const { activePhoto: photo, updateActiveTransform: updateTr } = cropStateRef.current;
     const wrap = previewWrapRef.current;
     if (!photo || !wrap) return;
-    const cv = wrap.querySelector('canvas');
-    const rect = cv ? cv.getBoundingClientRect() : wrap.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
+    const rect = getInnerPhotoRect(wrap);
+    if (!rect) return;
     const { baseW, baseH } = getBaseCropDims(
       photo.transform.aspectRatio,
       photo.transform.rotate90,
       photo.width,
       photo.height,
     );
-    const curZoom = baseW / Math.max(0.05, photo.transform.crop.w);
+    const curCrop = liveCropRef.current;
+    const curZoom = baseW / Math.max(0.05, curCrop.w);
     if (curZoom > 1.2) {
-      scheduleCropUpdate({
+      const next: CropRect = {
         x: (1 - baseW) / 2,
         y: (1 - baseH) / 2,
         w: baseW,
         h: baseH,
-      });
+      };
+      liveCropRef.current = next;
+      updateTr((prev) => ({ ...prev, crop: next }));
       return;
     }
     const u = clamp((clientX - rect.left) / rect.width, 0, 1);
     const v = clamp((clientY - rect.top) / rect.height, 0, 1);
-    const focusX = photo.transform.crop.x + u * photo.transform.crop.w;
-    const focusY = photo.transform.crop.y + v * photo.transform.crop.h;
+    const focusX = curCrop.x + u * curCrop.w;
+    const focusY = curCrop.y + v * curCrop.h;
     const targetZoom = 2;
     const nw = baseW / targetZoom;
     const nh = baseH / targetZoom;
-    updateTr((prev) => ({
-      ...prev,
-      crop: {
-        x: clamp(focusX - u * nw, 0, 1 - nw),
-        y: clamp(focusY - v * nh, 0, 1 - nh),
-        w: nw,
-        h: nh,
-      },
-    }));
+    const next: CropRect = {
+      x: clamp(focusX - u * nw, 0, 1 - nw),
+      y: clamp(focusY - v * nh, 0, 1 - nh),
+      w: nw,
+      h: nh,
+    };
+    liveCropRef.current = next;
+    updateTr((prev) => ({ ...prev, crop: next }));
   };
 
   // Track rendered canvas bounds for crisp crop frame / grid overlays
@@ -215,17 +261,26 @@ export function TransformView() {
       const wrapRect = wrap.getBoundingClientRect();
       const cv = wrap.querySelector('canvas');
       if (!cv) {
-        setCanvasBox(null);
+        setCanvasBox((prev) => (prev === null ? prev : null));
         return;
       }
       const cvRect = cv.getBoundingClientRect();
       if (cvRect.width <= 0 || cvRect.height <= 0) return;
-      setCanvasBox({
+      const next: CanvasBox = {
         left: cvRect.left - wrapRect.left,
         top: cvRect.top - wrapRect.top,
         width: cvRect.width,
         height: cvRect.height,
-      });
+      };
+      setCanvasBox((prev) =>
+        prev &&
+        Math.abs(prev.left - next.left) < 0.5 &&
+        Math.abs(prev.top - next.top) < 0.5 &&
+        Math.abs(prev.width - next.width) < 0.5 &&
+        Math.abs(prev.height - next.height) < 0.5
+          ? prev
+          : next,
+      );
     };
     measure();
     const raf = window.requestAnimationFrame(measure);
@@ -239,7 +294,16 @@ export function TransformView() {
       window.cancelAnimationFrame(raf);
       ro?.disconnect();
     };
-  }, [subTab, activePhoto?.id, activePhoto?.transform, activePhoto?.previewSource]);
+  }, [
+    subTab,
+    activePhoto?.id,
+    activePhoto?.previewSource,
+    activePhoto?.transform.aspectRatio,
+    activePhoto?.transform.rotate90,
+    activePhoto?.transform.border.enabled,
+    activePhoto?.transform.border.size,
+    activePhoto?.transform.border.mode,
+  ]);
 
   // Direct touch pinch-to-zoom, 1-finger pan, double-tap, and mouse wheel zoom in Crop mode
   useEffect(() => {
@@ -266,34 +330,29 @@ export function TransformView() {
     let gesture: Gesture | null = null;
     let moved = false;
 
-    const getRect = (): DOMRect | null => {
-      const cv = wrap.querySelector('canvas');
-      const r = cv ? cv.getBoundingClientRect() : wrap.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 ? r : null;
-    };
-
     const startPan = (t: Touch) => {
       const photo = cropStateRef.current.activePhoto;
-      const rect = getRect();
+      const rect = getInnerPhotoRect(wrap);
       if (!photo || !rect) return;
       gesture = {
         mode: 'pan',
         startX: t.clientX,
         startY: t.clientY,
-        startCrop: { ...photo.transform.crop },
+        startCrop: { ...liveCropRef.current },
         rect,
       };
     };
 
     const startPinch = (t1: Touch, t2: Touch) => {
+      flushPendingCrop();
       const photo = cropStateRef.current.activePhoto;
-      const rect = getRect();
+      const rect = getInnerPhotoRect(wrap);
       if (!photo || !rect) return;
       const midX = (t1.clientX + t2.clientX) / 2;
       const midY = (t1.clientY + t2.clientY) / 2;
       const u = clamp((midX - rect.left) / rect.width, 0, 1);
       const v = clamp((midY - rect.top) / rect.height, 0, 1);
-      const sc = photo.transform.crop;
+      const sc = liveCropRef.current;
       gesture = {
         mode: 'pinch',
         startDist: Math.max(10, getTouchDistance(t1, t2)),
@@ -308,6 +367,7 @@ export function TransformView() {
       if ((e.target as HTMLElement | null)?.closest('button')) return;
       if (e.touches.length === 2) {
         e.preventDefault();
+        lastTapRef.current = { at: 0, x: 0, y: 0 };
         moved = true;
         setIsCropping(true);
         startPinch(e.touches[0], e.touches[1]);
@@ -368,6 +428,7 @@ export function TransformView() {
         const dy = t.clientY - gesture.startY;
         if (!moved && Math.hypot(dx, dy) > 4) {
           moved = true;
+          lastTapRef.current = { at: 0, x: 0, y: 0 };
           setIsCropping(true);
         }
         if (moved) {
@@ -385,6 +446,7 @@ export function TransformView() {
 
     const onTouchEnd = (e: TouchEvent) => {
       if (e.touches.length === 1) {
+        if (!gesture) return;
         flushPendingCrop();
         startPan(e.touches[0]);
         return;
@@ -399,7 +461,7 @@ export function TransformView() {
 
     const onWheel = (e: WheelEvent) => {
       const photo = cropStateRef.current.activePhoto;
-      const rect = getRect();
+      const rect = getInnerPhotoRect(wrap);
       if (!photo || !rect) return;
       e.preventDefault();
       const { baseW, baseH } = getBaseCropDims(
@@ -408,9 +470,10 @@ export function TransformView() {
         photo.width,
         photo.height,
       );
-      const sc = pendingCropRef.current ?? photo.transform.crop;
+      const sc = liveCropRef.current;
+      const normDelta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
       const curZoom = baseW / Math.max(0.05, sc.w);
-      const nextZoom = clamp(curZoom * (1 - e.deltaY * 0.002), 1, 4);
+      const nextZoom = clamp(curZoom * Math.exp(-normDelta * 0.002), 1, 4);
       const nw = baseW / nextZoom;
       const nh = baseH / nextZoom;
       const u = clamp((e.clientX - rect.left) / rect.width, 0, 1);
@@ -507,12 +570,15 @@ export function TransformView() {
   const handleCropMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (subTab !== 'crop' || e.button !== 0) return;
     if ((e.target as HTMLElement | null)?.closest('button')) return;
-    const rect = getCanvasRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const wrap = previewWrapRef.current;
+    if (!wrap) return;
+    const rect = getInnerPhotoRect(wrap);
+    if (!rect) return;
     e.preventDefault();
+    mouseCleanupRef.current?.();
     const startX = e.clientX;
     const startY = e.clientY;
-    const startCrop: CropRect = { ...tr.crop };
+    const startCrop: CropRect = { ...liveCropRef.current };
     let dragging = false;
 
     const onMove = (mv: MouseEvent) => {
@@ -534,10 +600,12 @@ export function TransformView() {
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      mouseCleanupRef.current = null;
       flushPendingCrop();
       setIsCropping(false);
     };
 
+    mouseCleanupRef.current = onUp;
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
   };
@@ -585,6 +653,15 @@ export function TransformView() {
     updateLayer(draggingLayerRef.current, { x, y });
   };
 
+  const showToast = (msg: string, ms = 2600) => {
+    setSaveToast(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setSaveToast(null);
+    }, ms);
+  };
+
   const handleExport = async () => {
     setSaving(true);
     try {
@@ -598,8 +675,9 @@ export function TransformView() {
       );
       const res = await saveSinglePhoto(file, settings.exportSaveMode, saveDirectoryHandle);
       const mp = ((width * height) / 1_000_000).toFixed(1);
-      setSaveToast(`${res.label} · ${mp} Мп`);
-      setTimeout(() => setSaveToast(null), 2600);
+      showToast(`${res.label} · ${mp} Мп`);
+    } catch {
+      showToast('Не удалось сохранить. Попробуйте 4K/2K в настройках', 3400);
     } finally {
       setSaving(false);
     }
@@ -632,7 +710,7 @@ export function TransformView() {
         ref={previewWrapRef}
         className={`relative flex items-center justify-center touch-none ${
           subTab === 'crop'
-            ? 'flex-1 min-h-[260px] px-3 py-2 cursor-grab active:cursor-grabbing'
+            ? 'flex-1 min-h-[160px] px-3 py-2 cursor-grab active:cursor-grabbing'
             : 'shrink-0 h-[36%] min-h-[150px] max-h-[300px] px-4 py-2'
         }`}
         onMouseDown={handleCropMouseDown}
@@ -673,13 +751,23 @@ export function TransformView() {
         {/* Crisp Crop Frame & Corner Brackets in Crop Mode */}
         {subTab === 'crop' && canvasBox && (() => {
           const showHorizonGrid = isStraightening || tr.straighten !== 0 || showGrid;
+          const swap = tr.rotate90 === 90 || tr.rotate90 === 270;
+          const inner = computeBorderPhotoRect(
+            (swap ? activePhoto.height : activePhoto.width) * tr.crop.w,
+            (swap ? activePhoto.width : activePhoto.height) * tr.crop.h,
+            tr.border,
+          );
+          const photoLeft = canvasBox.left + inner.left * canvasBox.width;
+          const photoTop = canvasBox.top + inner.top * canvasBox.height;
+          const photoWidth = inner.width * canvasBox.width;
+          const photoHeight = inner.height * canvasBox.height;
           return (
             <div
               style={{
-                left: `${canvasBox.left}px`,
-                top: `${canvasBox.top}px`,
-                width: `${canvasBox.width}px`,
-                height: `${canvasBox.height}px`,
+                left: `${photoLeft}px`,
+                top: `${photoTop}px`,
+                width: `${photoWidth}px`,
+                height: `${photoHeight}px`,
               }}
               className="absolute pointer-events-none border border-white/40"
             >
@@ -726,12 +814,18 @@ export function TransformView() {
 
         {/* Horizontal & Vertical Horizon Alignment Grid */}
         {subTab === 'crop' && (isStraightening || tr.straighten !== 0 || showGrid) && (() => {
+          const swap = tr.rotate90 === 90 || tr.rotate90 === 270;
+          const inner = computeBorderPhotoRect(
+            (swap ? activePhoto.height : activePhoto.width) * tr.crop.w,
+            (swap ? activePhoto.width : activePhoto.height) * tr.crop.h,
+            tr.border,
+          );
           const styleObj: React.CSSProperties = canvasBox
             ? {
-                left: `${canvasBox.left}px`,
-                top: `${canvasBox.top}px`,
-                width: `${canvasBox.width}px`,
-                height: `${canvasBox.height}px`,
+                left: `${canvasBox.left + inner.left * canvasBox.width}px`,
+                top: `${canvasBox.top + inner.top * canvasBox.height}px`,
+                width: `${inner.width * canvasBox.width}px`,
+                height: `${inner.height * canvasBox.height}px`,
               }
             : { inset: '8px 16px' };
           const level = tr.straighten === 0;
@@ -770,36 +864,25 @@ export function TransformView() {
           );
         })()}
 
-        {subTab === 'text' && activeLayer && (() => {
-          const wrapRect = previewWrapRef.current?.getBoundingClientRect();
-          const canvasRect = previewWrapRef.current?.querySelector('canvas')?.getBoundingClientRect();
-          const leftPct =
-            wrapRect && canvasRect && wrapRect.width > 0
-              ? ((canvasRect.left - wrapRect.left + activeLayer.x * canvasRect.width) / wrapRect.width) * 100
-              : activeLayer.x * 100;
-          const topPct =
-            wrapRect && canvasRect && wrapRect.height > 0
-              ? ((canvasRect.top - wrapRect.top + activeLayer.y * canvasRect.height) / wrapRect.height) * 100
-              : activeLayer.y * 100;
-          return (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                draggingLayerRef.current = activeLayer.id;
-                previewWrapRef.current?.setPointerCapture(e.pointerId);
-              }}
-              style={{
-                left: `${leftPct}%`,
-                top: `${topPct}%`,
-              }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-amber-400 bg-black/60 text-xs text-amber-300 flex items-center justify-center cursor-move"
-              title="Перетащите текст"
-            >
-              ✥
-            </button>
-          );
-        })()}
+        {subTab === 'text' && activeLayer && canvasBox && (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              draggingLayerRef.current = activeLayer.id;
+              previewWrapRef.current?.setPointerCapture(e.pointerId);
+            }}
+            style={{
+              left: `${canvasBox.left + activeLayer.x * canvasBox.width}px`,
+              top: `${canvasBox.top + activeLayer.y * canvasBox.height}px`,
+            }}
+            className="absolute -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-2 border-amber-400 bg-black/60 text-xs text-amber-300 flex items-center justify-center cursor-move"
+            title="Перетащите текст"
+            aria-label="Перетащить текст"
+          >
+            ✥
+          </button>
+        )}
       </div>
 
       {/* Sub-tabs */}

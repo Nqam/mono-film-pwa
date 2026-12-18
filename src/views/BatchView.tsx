@@ -1,46 +1,67 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, Check, Download, Plus, Share2 } from 'lucide-react';
 import { BUILTIN_PRESETS } from '../data/presets';
-import { useAppStore, resolveEffectiveParams } from '../store/useAppStore';
+import { useAppStore } from '../store/useAppStore';
 import { MonoSlider } from '../components/MonoSlider';
 import { webglRenderer } from '../engine/webglRenderer';
+import { compositeTransformAndText, isIdentityTransform } from '../engine/transformCompositor';
 import { renderPhotoToFile, saveBatchFiles, shareFilesExplicit } from '../utils/exportHelper';
-import type { PhotoItem } from '../types/filter';
+import type { FilterParams, ImportedLut, PhotoItem } from '../types/filter';
 
-function BatchThumb({
+const BatchThumb = memo(function BatchThumb({
   photo,
+  params,
+  lut,
   selected,
   onToggle,
 }: {
   photo: PhotoItem;
+  params: FilterParams;
+  lut?: ImportedLut;
   selected: boolean;
-  onToggle: () => void;
+  onToggle: (photoId: string) => void;
 }) {
   const cvRef = useRef<HTMLCanvasElement | null>(null);
-  const customPresets = useAppStore((s) => s.customPresets);
-  const importedLuts = useAppStore((s) => s.importedLuts);
 
   useEffect(() => {
     const cv = cvRef.current;
     if (!cv) return;
-    const params = resolveEffectiveParams(photo, customPresets);
-    const lut = params.lutId
-      ? importedLuts.find((l) => l.id === params.lutId)
-      : undefined;
+    if (isIdentityTransform(photo.transform)) {
+      webglRenderer.renderTo2DCanvas(
+        `${photo.id}_thumb_${photo.thumbSource.width}x${photo.thumbSource.height}`,
+        photo.thumbSource,
+        cv,
+        params,
+        photo.intensity,
+        lut,
+      );
+      return;
+    }
+    const work = document.createElement('canvas');
     webglRenderer.renderTo2DCanvas(
       `${photo.id}_thumb_${photo.thumbSource.width}x${photo.thumbSource.height}`,
       photo.thumbSource,
-      cv,
+      work,
       params,
       photo.intensity,
       lut,
     );
-  }, [photo, customPresets, importedLuts]);
+    const transformed = compositeTransformAndText(work, photo.transform);
+    cv.width = transformed.width;
+    cv.height = transformed.height;
+    cv.getContext('2d')?.drawImage(transformed, 0, 0);
+    if (transformed !== work) {
+      transformed.width = 0;
+      transformed.height = 0;
+    }
+    work.width = 0;
+    work.height = 0;
+  }, [photo.id, photo.thumbSource, photo.intensity, photo.transform, params, lut]);
 
   return (
     <button
       type="button"
-      onClick={onToggle}
+      onClick={() => onToggle(photo.id)}
       className={`relative aspect-[4/5] rounded-lg overflow-hidden border transition ${
         selected ? 'border-emerald-400 ring-1 ring-emerald-400' : 'mono-border opacity-45'
       }`}
@@ -57,7 +78,7 @@ function BatchThumb({
       </span>
     </button>
   );
-}
+});
 
 export function BatchView() {
   const photos = useAppStore((s) => s.photos);
@@ -70,25 +91,31 @@ export function BatchView() {
 
   const importFiles = useAppStore((s) => s.importFiles);
   const applyPresetToBatch = useAppStore((s) => s.applyPresetToBatch);
+  const setBatchIntensity = useAppStore((s) => s.setBatchIntensity);
   const updateSettings = useAppStore((s) => s.updateSettings);
-  const setActiveTab = useAppStore((s) => s.setActiveTab);
 
   // Local batch inclusion state (fixes "Снять все" so 0/N works cleanly)
   const [includedIds, setIncludedIds] = useState<Set<string>>(() =>
     selectedIds.length > 0 ? new Set(selectedIds) : new Set(photos.map((p) => p.id)),
   );
 
-  // Keep newly imported photos included automatically
-  const prevCountRef = useRef(photos.length);
+  // Only include newly imported photo IDs without wiping user exclusions
+  const prevIdsRef = useRef<Set<string>>(new Set(photos.map((p) => p.id)));
   useEffect(() => {
-    if (photos.length > prevCountRef.current) {
+    const newIds: string[] = [];
+    for (const p of photos) {
+      if (!prevIdsRef.current.has(p.id)) {
+        newIds.push(p.id);
+      }
+    }
+    if (newIds.length > 0) {
       setIncludedIds((prev) => {
         const next = new Set(prev);
-        for (const p of photos) next.add(p.id);
+        for (const id of newIds) next.add(id);
         return next;
       });
     }
-    prevCountRef.current = photos.length;
+    prevIdsRef.current = new Set(photos.map((p) => p.id));
   }, [photos]);
 
   const effectiveSelected = photos
@@ -101,23 +128,50 @@ export function BatchView() {
   };
 
   const [presetScope, setPresetScope] = useState<'fav' | 'custom' | 'all'>('fav');
-  const [batchPresetId, setBatchPresetId] = useState<string>('a6');
+  const [batchPresetId, setBatchPresetId] = useState<string | null>(null);
   const [intensity, setIntensity] = useState(100);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [batchToast, setBatchToast] = useState<string | null>(null);
+  const [batchToast, setBatchToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const allPresets = [...customPresets, ...BUILTIN_PRESETS];
-  const visiblePresets = allPresets.filter((pr) => {
-    if (presetScope === 'fav') return favoriteIds.includes(pr.id);
-    if (presetScope === 'custom') return pr.category === 'custom';
-    return true;
-  });
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = (msg: string, isError = false, ms = 2800) => {
+    setBatchToast({ msg, isError });
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setBatchToast(null);
+    }, ms);
+  };
+
+  const allPresets = useMemo(() => [...customPresets, ...BUILTIN_PRESETS], [customPresets]);
+  const visiblePresets = useMemo(
+    () =>
+      allPresets.filter((pr) => {
+        if (presetScope === 'fav') return favoriteIds.includes(pr.id);
+        if (presetScope === 'custom') return pr.category === 'custom';
+        return true;
+      }),
+    [allPresets, presetScope, favoriteIds],
+  );
 
   const applySelectedPreset = (presetId: string, nextIntensity = intensity) => {
     setBatchPresetId(presetId);
     applyPresetToBatch(effectiveSelected, presetId, nextIntensity);
   };
+
+  const resLabel =
+    settings.exportMaxResolution === '2k'
+      ? '2K'
+      : settings.exportMaxResolution === '4k'
+        ? '4K'
+        : 'оригинал';
 
   const handleBatchExport = async (mode: 'auto' | 'zip' | 'share') => {
     const targets = photos.filter((p) => effectiveSelected.includes(p.id));
@@ -141,13 +195,20 @@ export function BatchView() {
         await new Promise((r) => setTimeout(r, 15));
       }
       if (mode === 'share') {
-        const ok = await shareFilesExplicit(files);
-        setBatchToast(ok ? `Отправлено ${files.length} фото` : 'Системное меню Поделиться недоступно');
+        const res = await shareFilesExplicit(files);
+        if (res.shared) {
+          showToast(`Отправлено ${files.length} фото`);
+        } else if (res.cancelled) {
+          showToast('Отменено');
+        } else {
+          showToast('Системное меню Поделиться недоступно', true);
+        }
       } else {
         const res = await saveBatchFiles(files, mode, settings.exportSaveMode, saveDirectoryHandle);
-        setBatchToast(res.label);
+        showToast(res.label);
       }
-      setTimeout(() => setBatchToast(null), 2800);
+    } catch {
+      showToast('Ошибка экспорта. Попробуйте 4K/2K в настройках', true, 3600);
     } finally {
       setProgress(null);
     }
@@ -200,7 +261,11 @@ export function BatchView() {
         className="hidden"
         onChange={(e) => {
           if (e.target.files?.length) {
-            void importFiles(e.target.files);
+            void importFiles(e.target.files, { navigate: false }).then((res) => {
+              if (res.failed > 0) {
+                showToast(`Пропущено файлов с ошибкой: ${res.failed}`, true);
+              }
+            });
             e.target.value = '';
           }
         }}
@@ -246,24 +311,32 @@ export function BatchView() {
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              {visiblePresets.map((pr) => (
-                <button
-                  key={pr.id}
-                  type="button"
-                  onClick={() => applySelectedPreset(pr.id)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-mono border flex items-center gap-1 whitespace-nowrap ${
-                    batchPresetId === pr.id
-                      ? 'mono-inv font-semibold border-transparent'
-                      : 'mono-border mono-muted'
-                  }`}
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: pr.accentColor }}
-                  />
-                  {pr.code}
-                </button>
-              ))}
+              {visiblePresets.length === 0 ? (
+                <span className="text-[11px] mono-muted py-1">
+                  {presetScope === 'custom'
+                    ? 'Нет своих пресетов — сохраните в «Лаб»'
+                    : 'Нет избранных фильтров'}
+                </span>
+              ) : (
+                visiblePresets.map((pr) => (
+                  <button
+                    key={pr.id}
+                    type="button"
+                    onClick={() => applySelectedPreset(pr.id)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-mono border flex items-center gap-1 whitespace-nowrap ${
+                      batchPresetId === pr.id
+                        ? 'mono-inv font-semibold border-transparent'
+                        : 'mono-border mono-muted'
+                    }`}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: pr.accentColor }}
+                    />
+                    {pr.code}
+                  </button>
+                ))
+              )}
             </div>
 
             <MonoSlider
@@ -273,11 +346,11 @@ export function BatchView() {
               defaultValue={100}
               onChange={(v) => {
                 setIntensity(v);
-                applyPresetToBatch(effectiveSelected, batchPresetId, v);
+                setBatchIntensity(effectiveSelected, v);
               }}
               onReset={() => {
                 setIntensity(100);
-                applyPresetToBatch(effectiveSelected, batchPresetId, 100);
+                setBatchIntensity(effectiveSelected, 100);
               }}
               ariaLabel="Интенсивность пакетного фильтра"
               scrollSafe={false}
@@ -292,21 +365,30 @@ export function BatchView() {
                 gridTemplateColumns: `repeat(${settings.batchGridCols}, minmax(0, 1fr))`,
               }}
             >
-              {photos.map((ph) => (
-                <BatchThumb
-                  key={ph.id}
-                  photo={ph}
-                  selected={includedIds.has(ph.id)}
-                  onToggle={() => {
-                    setIncludedIds((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(ph.id)) next.delete(ph.id);
-                      else next.add(ph.id);
-                      return next;
-                    });
-                  }}
-                />
-              ))}
+              {photos.map((ph) => {
+                const pr = allPresets.find((x) => x.id === ph.presetId) ?? BUILTIN_PRESETS[0];
+                const params = ph.customParams ?? pr.params;
+                const lut = params.lutId
+                  ? importedLuts.find((l) => l.id === params.lutId)
+                  : undefined;
+                return (
+                  <BatchThumb
+                    key={ph.id}
+                    photo={ph}
+                    params={params}
+                    lut={lut}
+                    selected={includedIds.has(ph.id)}
+                    onToggle={(id) => {
+                      setIncludedIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(id)) next.delete(id);
+                        else next.add(id);
+                        return next;
+                      });
+                    }}
+                  />
+                );
+              })}
             </div>
           </div>
 
@@ -315,7 +397,7 @@ export function BatchView() {
             {progress && (
               <div className="space-y-1">
                 <div className="flex justify-between text-[10px] font-mono">
-                  <span>Рендер 4K…</span>
+                  <span>Рендер ({resLabel})…</span>
                   <span>
                     {progress.done}/{progress.total}
                   </span>
@@ -360,15 +442,17 @@ export function BatchView() {
               </button>
             </div>
             {batchToast && (
-              <p className="text-[11px] text-emerald-400 text-center font-medium">{batchToast}</p>
+              <p
+                className={`text-[11px] text-center font-medium ${
+                  batchToast.isError ? 'mono-text-danger' : 'mono-text-success'
+                }`}
+              >
+                {batchToast.msg}
+              </p>
             )}
-            <button
-              type="button"
-              onClick={() => setActiveTab('studio')}
-              className="w-full text-[10px] mono-muted text-center"
-            >
+            <p className="w-full text-[10px] mono-muted text-center">
               Нажмите на фото выше, чтобы исключить его из сохранения
-            </button>
+            </p>
           </div>
         </>
       )}

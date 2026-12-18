@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, ExternalLink, FolderOpen, Github, RefreshCw, Smartphone, Upload } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { MonoSlider } from '../components/MonoSlider';
@@ -41,10 +41,20 @@ export function SettingsView({
       ? `Доступна новая версия ${remoteVersion ? `v${remoteVersion}` : ''} на GitHub Pages!`
       : `Установлена сборка v${__APP_VERSION__} (${__BUILD_ID__})`,
   );
-  const [importStatus, setImportStatus] = useState<string | null>(null);
+  const [importStatus, setImportStatus] = useState<{ msg: string; isError?: boolean } | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
-  const diag = webglRenderer.getDiagnostics();
+  useEffect(() => {
+    if (checking) return;
+    setUpdateMsg(
+      hasPendingUpdate
+        ? `Доступна новая версия ${remoteVersion ? `v${remoteVersion}` : ''} на GitHub Pages!`
+        : `Установлена сборка v${__APP_VERSION__} (${__BUILD_ID__})`,
+    );
+  }, [hasPendingUpdate, remoteVersion, checking]);
+
+  const diag = useMemo(() => webglRenderer.getDiagnostics(), []);
 
   const handleUpdate = async () => {
     setChecking(true);
@@ -58,6 +68,8 @@ export function SettingsView({
       } else {
         setUpdateMsg('Нет сети — работает оффлайн-версия PWA.');
       }
+    } catch {
+      setUpdateMsg('Не удалось проверить обновления. Попробуйте позже.');
     } finally {
       setChecking(false);
     }
@@ -78,7 +90,7 @@ export function SettingsView({
         >
           <div className="flex items-center justify-between">
             <span className="font-semibold">Обновление приложения (GitHub)</span>
-            <span className="flex items-center gap-1.5 text-[10px] font-mono text-emerald-400">
+            <span className="flex items-center gap-1.5 text-[10px] font-mono mono-text-success">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               v{__APP_VERSION__}
             </span>
@@ -173,19 +185,22 @@ export function SettingsView({
             <div className="flex gap-1.5">
               {(
                 [
-                  { id: 'amber', color: '#f59e0b' },
-                  { id: 'coral', color: '#fb7185' },
-                  { id: 'sky', color: '#38bdf8' },
-                  { id: 'emerald', color: '#34d399' },
-                  { id: 'mono', color: '#a3a3a3' },
+                  { id: 'amber', color: '#f59e0b', label: 'Янтарный' },
+                  { id: 'coral', color: '#fb7185', label: 'Коралловый' },
+                  { id: 'sky', color: '#38bdf8', label: 'Небесный' },
+                  { id: 'emerald', color: '#34d399', label: 'Изумрудный' },
+                  { id: 'mono', color: '#a3a3a3', label: 'Монохром' },
                 ] as const
               ).map((a) => (
                 <button
                   key={a.id}
                   type="button"
+                  aria-label={`Акцент ${a.label}`}
                   onClick={() => updateSettings({ accentPalette: a.id })}
-                  className={`w-5 h-5 rounded-full border border-white/20 ${
-                    settings.accentPalette === a.id ? 'ring-2 ring-white' : ''
+                  className={`w-6 h-6 rounded-full border border-black/15 ${
+                    settings.accentPalette === a.id
+                      ? 'ring-2 ring-[var(--mono-fg)] ring-offset-2 ring-offset-[var(--mono-surface)]'
+                      : ''
                   }`}
                   style={{ backgroundColor: a.color }}
                 />
@@ -193,9 +208,9 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-col gap-1.5">
             <span>Сетки</span>
-            <div className="flex items-center gap-1.5 font-mono text-[10px]">
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
               <button
                 type="button"
                 onClick={() =>
@@ -266,9 +281,9 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-col gap-1.5">
             <span>Разрешение экспорта</span>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {(
                 [
                   { id: 'original', label: 'Ориг. (50Мп)' },
@@ -280,7 +295,7 @@ export function SettingsView({
                   key={r.id}
                   type="button"
                   onClick={() => updateSettings({ exportMaxResolution: r.id })}
-                  className={`px-2 py-1 rounded-md text-[10px] border ${
+                  className={`px-2.5 py-1.5 rounded-md text-[10px] border ${
                     settings.exportMaxResolution === r.id
                       ? 'mono-inv font-semibold border-transparent'
                       : 'mono-border mono-muted'
@@ -292,9 +307,9 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-col gap-1.5">
             <span>Формат сохранения</span>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {(
                 [
                   { id: 'image/jpeg', label: 'JPEG' },
@@ -307,7 +322,7 @@ export function SettingsView({
                   key={fmt.id}
                   type="button"
                   onClick={() => updateSettings({ exportFormat: fmt.id })}
-                  className={`px-2 py-1 rounded-md text-[10px] border font-mono ${
+                  className={`px-2.5 py-1.5 rounded-md text-[10px] border font-mono ${
                     settings.exportFormat === fmt.id
                       ? 'mono-inv font-semibold border-transparent'
                       : 'mono-border mono-muted'
@@ -320,8 +335,8 @@ export function SettingsView({
           </div>
 
           {settings.exportFormat === 'image/avif' && !avifSupported && (
-            <p className="text-[10px] text-amber-400">
-              Браузер не поддерживает кодирование AVIF — при сохранении будет использован WebP.
+            <p className="text-[10px] mono-text-warn">
+              Браузер не поддерживает кодирование AVIF — при сохранении будет использован WebP/JPEG.
             </p>
           )}
 
@@ -387,6 +402,7 @@ export function SettingsView({
                 <button
                   type="button"
                   onClick={async () => {
+                    setFolderError(null);
                     try {
                       const picker = (
                         window as unknown as {
@@ -395,8 +411,10 @@ export function SettingsView({
                       ).showDirectoryPicker;
                       const dir = await picker({ mode: 'readwrite' });
                       setSaveDirectoryHandle(dir);
-                    } catch {
-                      // Cancelled by user
+                    } catch (err) {
+                      if ((err as Error)?.name !== 'AbortError') {
+                        setFolderError('Не удалось выбрать эту папку (нет прав доступа).');
+                      }
                     }
                   }}
                   className="px-2.5 py-1 rounded-md border mono-border text-[10px] flex items-center gap-1"
@@ -407,6 +425,7 @@ export function SettingsView({
               </div>
             </div>
           )}
+          {folderError && <p className="text-[10px] mono-text-danger">{folderError}</p>}
 
           <p className="text-[10px] mono-muted leading-relaxed">
             На Android фото сохраняются напрямую в Галерею (альбом «Загрузки»). На iPhone — через меню «Поделиться» → «Сохранить изображение».
@@ -455,7 +474,15 @@ export function SettingsView({
               Импорт JSON
             </button>
           </div>
-          {importStatus && <p className="text-[10px] text-emerald-400">{importStatus}</p>}
+          {importStatus && (
+            <p
+              className={`text-[10px] ${
+                importStatus.isError ? 'mono-text-danger' : 'mono-text-success'
+              }`}
+            >
+              {importStatus.msg}
+            </p>
+          )}
           <input
             ref={jsonInputRef}
             type="file"
@@ -466,11 +493,11 @@ export function SettingsView({
               if (f) {
                 try {
                   const res = importUserLibraryJson(await f.text());
-                  setImportStatus(
-                    `Импортировано пресетов: ${res.addedPresets}, избранного: ${res.addedFavs}`,
-                  );
+                  setImportStatus({
+                    msg: `Импортировано пресетов: ${res.addedPresets}, избранного: ${res.addedFavs}`,
+                  });
                 } catch {
-                  setImportStatus('Ошибка чтения JSON-файла');
+                  setImportStatus({ msg: 'Ошибка чтения JSON-файла', isError: true });
                 }
               }
               e.target.value = '';

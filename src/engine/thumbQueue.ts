@@ -24,30 +24,56 @@ function processBatch() {
   }
 
   // Render up to 3 thumbnails per animation frame to keep 60-120fps scrolling on iPhone
+  // LIFO pop prioritizes the most recently visible tiles after fast scrolling.
   const count = Math.min(3, queue.length);
-  for (let i = 0; i < count; i++) {
-    const job = queue.shift()!;
-    const cached = thumbPreviewCache.get(job.cacheKey);
-    if (cached) {
-      job.onDone(cached);
-      continue;
+  try {
+    for (let i = 0; i < count; i++) {
+      const job = queue.pop();
+      if (!job) break;
+      const cached = thumbPreviewCache.get(job.cacheKey);
+      if (cached) {
+        job.onDone(cached);
+        continue;
+      }
+
+      try {
+        if (job.thumbSource.width <= 1 || job.thumbSource.height <= 1) continue;
+        webglRenderer.renderTo2DCanvas(
+          job.photoCacheKey,
+          job.thumbSource,
+          sharedCanvas,
+          job.preset.params,
+          100,
+          job.lut,
+        );
+        const url = sharedCanvas.toDataURL('image/jpeg', 0.82);
+        thumbPreviewCache.set(job.cacheKey, url);
+        job.onDone(url);
+      } catch {
+        // Skip failing tile without stalling the remaining queue
+      }
     }
-
-    webglRenderer.renderTo2DCanvas(
-      job.photoCacheKey,
-      job.thumbSource,
-      sharedCanvas,
-      job.preset.params,
-      100,
-      job.lut,
-    );
-    const url = sharedCanvas.toDataURL('image/jpeg', 0.82);
-    thumbPreviewCache.set(job.cacheKey, url);
-    job.onDone(url);
+  } finally {
+    if (queue.length > 0 && rafId === null) {
+      rafId = requestAnimationFrame(processBatch);
+    }
   }
+}
 
-  if (queue.length > 0) {
-    rafId = requestAnimationFrame(processBatch);
+export function cancelThumbJobs(photoIds?: string[]): void {
+  if (!photoIds || photoIds.length === 0) {
+    queue.length = 0;
+    return;
+  }
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const job = queue[i];
+    if (
+      photoIds.some(
+        (id) => job.cacheKey.startsWith(`${id}:`) || job.photoCacheKey.startsWith(`${id}_`),
+      )
+    ) {
+      queue.splice(i, 1);
+    }
   }
 }
 
